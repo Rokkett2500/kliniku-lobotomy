@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Otp;
 use App\Models\User;
 use App\Services\RecaptchaService;
 use Illuminate\Http\JsonResponse;
@@ -22,7 +23,8 @@ class PasswordResetController extends Controller
     }
 
     /**
-     * Step 1: Validate NIK, Email & reCAPTCHA, then send 6-digit Password Reset OTP via SMTP.
+     * Step 1: Validate NIK, Email & reCAPTCHA, lalu terbitkan token reset
+     * (atau simpan OTP yang dibuat klien bila `otp_code` dikirim).
      */
     public function forgotPassword(Request $request): JsonResponse
     {
@@ -30,12 +32,14 @@ class PasswordResetController extends Controller
             'nik' => ['required', 'string', 'regex:/^\d{16}$/'],
             'email' => ['required', 'string', 'email'],
             'recaptcha_token' => ['required', 'string'],
+            'otp_code' => ['nullable', 'string', 'regex:/^\d{6}$/'],
         ], [
             'nik.required' => 'NIK wajib diisi.',
             'nik.regex' => 'NIK harus terdiri dari 16 digit angka.',
             'email.required' => 'Alamat email terdaftar wajib diisi.',
             'email.email' => 'Format alamat email tidak valid.',
             'recaptcha_token.required' => 'Verifikasi reCAPTCHA wajib diselesaikan.',
+            'otp_code.regex' => 'Kode OTP harus terdiri dari 6 digit angka.',
         ]);
 
         if ($validator->fails()) {
@@ -77,13 +81,44 @@ class PasswordResetController extends Controller
             ], 403);
         }
 
+        // Jika klien mengirim OTP hasil generate-nya sendiri, simpan ke tabel `otp`.
+        if (!empty($request->input('otp_code'))) {
+            $otp = Otp::issue($user, (string) $request->input('otp_code'), 'password_reset');
+
+            return response()->json([
+                'success' => true,
+                'message' => "Kode OTP reset kata sandi telah disimpan. Kirim email ke {$this->maskEmail((string) $user->user_email)} lalu verifikasi.",
+                'data' => [
+                    'otp_session_id' => $otp->otp_session_id,
+                    'channel' => 'email',
+                    'email' => $user->user_email,
+                    'masked_email' => $this->maskEmail((string) $user->user_email),
+                    'expires_in' => 300,
+                ],
+            ], 200);
+        }
+
+        $tokenData = self::issueResetToken($user->user_id);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Identitas akun terverifikasi. Silakan buat kata sandi baru Anda.',
+            'data' => array_merge(['status' => 'verified'], $tokenData),
+        ], 200);
+    }
+
+    /**
+     * Terbitkan sesi + token reset kata sandi sekali pakai (TTL 600 detik).
+     */
+    public static function issueResetToken(string $userId): array
+    {
         $sessionId = 'rst_' . bin2hex(random_bytes(16));
         $resetToken = bin2hex(random_bytes(32));
 
         Cache::put(
             self::TOKEN_CACHE_PREFIX . $sessionId,
             [
-                'user_id' => $user->user_id,
+                'user_id' => $userId,
                 'token_hash' => hash('sha256', $resetToken),
                 'expires_at' => now()->addSeconds(self::RESET_TOKEN_TTL_SECONDS)->timestamp,
                 'failed_attempts' => 0,
@@ -91,16 +126,11 @@ class PasswordResetController extends Controller
             now()->addSeconds(self::RESET_TOKEN_TTL_SECONDS)
         );
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Identitas akun terverifikasi. Silakan buat kata sandi baru Anda.',
-            'data' => [
-                'status' => 'verified',
-                'reset_session_id' => $sessionId,
-                'reset_token' => $resetToken,
-                'expires_in' => self::RESET_TOKEN_TTL_SECONDS,
-            ],
-        ], 200);
+        return [
+            'reset_session_id' => $sessionId,
+            'reset_token' => $resetToken,
+            'expires_in' => self::RESET_TOKEN_TTL_SECONDS,
+        ];
     }
 
     /**

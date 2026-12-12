@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\DokterPoliController;
 use App\Http\Controllers\Api\LaporanController;
 use App\Http\Controllers\Api\LoginController;
 use App\Http\Controllers\Api\LoketController;
+use App\Http\Controllers\Api\OtpController;
 use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\PatientMedicalRecordController;
 use App\Http\Controllers\Api\QueueTrackerController;
@@ -32,6 +33,12 @@ $registerApiRoutes = function (): void {
         Route::post('/login', [LoginController::class, 'login']);
         Route::post('/auth/login', [LoginController::class, 'login']);
     });
+
+    // Verifikasi & kirim ulang OTP yang dibuat klien (disimpan di tabel `otp`)
+    Route::post('/verify-otp', [OtpController::class, 'verify']);
+    Route::post('/auth/verify-otp', [OtpController::class, 'verify']);
+    Route::post('/resend-otp', [OtpController::class, 'resend']);
+    Route::post('/auth/resend-otp', [OtpController::class, 'resend']);
 
     // Forgot Password & Reset via reCAPTCHA + Rate Limiter
     Route::middleware('throttle:forgot_password')->group(function () {

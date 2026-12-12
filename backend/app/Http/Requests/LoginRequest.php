@@ -81,6 +81,11 @@ class LoginRequest extends FormRequest
                 'required',
                 'string',
             ],
+            'otp_code' => [
+                'nullable',
+                'string',
+                'regex:/^\d{6}$/',
+            ],
         ];
     }
 
@@ -96,6 +101,7 @@ class LoginRequest extends FormRequest
             'email.email' => 'Format alamat email tidak valid.',
             'password.required' => 'Kata sandi (password) wajib diisi.',
             'recaptcha_token.required' => 'Verifikasi reCAPTCHA ("Saya bukan robot") wajib dicentang.',
+            'otp_code.regex' => 'Kode OTP harus terdiri dari 6 digit angka.',
         ];
     }
 

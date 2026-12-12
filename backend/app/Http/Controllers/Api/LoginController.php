@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\LoginRequest;
+use App\Models\Otp;
 use App\Models\User;
 use App\Services\JwtService;
 use App\Services\RecaptchaService;
@@ -119,7 +120,28 @@ class LoginController extends Controller
             ], 422);
         }
 
-        // 5. Issue JWT Bearer Token (email verification removed)
+        // 5. Jika klien mengirim OTP hasil generate-nya sendiri (mis. aplikasi Flutter),
+        //    simpan OTP ke database dan kembalikan sesi verifikasi tanpa menerbitkan JWT.
+        if (!empty($validated['otp_code'])) {
+            $otp = Otp::issue($user, (string) $validated['otp_code'], 'login');
+
+            return response()->json([
+                'success' => true,
+                'message' => "Kredensial dan reCAPTCHA valid. Kode OTP telah disimpan; kirim email OTP ke {$this->maskEmail((string) $user->user_email)} lalu verifikasi.",
+                'step' => 'otp_verification',
+                'data' => [
+                    'otp_session_id' => $otp->otp_session_id,
+                    'request_id' => $otp->otp_session_id,
+                    'channel' => 'email',
+                    'email' => $user->user_email,
+                    'masked_email' => $this->maskEmail((string) $user->user_email),
+                    'expires_in' => 300,
+                    'action_guide' => 'Kirim email berisi kode OTP dari aplikasi, lalu verifikasi pada endpoint /api/v1/verify-otp.',
+                ],
+            ], 200);
+        }
+
+        // 6. Issue JWT Bearer Token (klien tanpa OTP)
         $token = $this->jwtService->generateToken($user);
 
         return response()->json([
@@ -350,41 +372,5 @@ class LoginController extends Controller
             'success' => true,
             'message' => 'Logout berhasil. Sesi Anda telah diakhiri.',
         ], 200);
-    }
-
-    /**
-     * Build polymorphic profile data according to user role.
-     */
-    protected function buildProfileData(User $user): ?array
-    {
-        if ($user->user_role === 'pasien' && $user->pasien) {
-            return [
-                'norm' => $user->pasien->pasien_norm,
-                'jeniskelamin' => $user->pasien->pasien_jeniskelamin,
-                'tgllahir' => $user->pasien->pasien_tgllahir ? (is_string($user->pasien->pasien_tgllahir) ? substr($user->pasien->pasien_tgllahir, 0, 10) : $user->pasien->pasien_tgllahir->format('Y-m-d')) : null,
-                'alamat' => $user->pasien->pasien_alamat,
-                'nobpjs' => $user->pasien->pasien_nobpjs,
-                'goldarah' => $user->pasien->pasien_goldarah,
-                'alergiobat' => $user->pasien->pasien_alergiobat,
-                'poli' => $user->pasien->poli?->poli_nama,
-            ];
-        }
-
-        if ($user->user_role === 'dokter' && $user->dokter) {
-            return [
-                'sip' => $user->dokter->dokter_sip,
-                'spesialisasi' => $user->dokter->dokter_spesialisasi,
-                'poli' => $user->dokter->poli?->poli_nama,
-            ];
-        }
-
-        if ($user->user_role === 'staf' && $user->staf) {
-            return [
-                'jabatan' => $user->staf->staf_jabatan,
-                'shift' => $user->staf->staf_shift,
-            ];
-        }
-
-        return null;
     }
 }

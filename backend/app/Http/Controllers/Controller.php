@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
+
 abstract class Controller
 {
     /**
@@ -25,5 +27,41 @@ abstract class Controller
         }
 
         return $maskedUsername . '@' . $domain;
+    }
+
+    /**
+     * Build polymorphic profile data according to user role.
+     */
+    protected function buildProfileData(User $user): ?array
+    {
+        if ($user->user_role === 'pasien' && $user->pasien) {
+            return [
+                'norm' => $user->pasien->pasien_norm,
+                'jeniskelamin' => $user->pasien->pasien_jeniskelamin,
+                'tgllahir' => $user->pasien->pasien_tgllahir ? (is_string($user->pasien->pasien_tgllahir) ? substr($user->pasien->pasien_tgllahir, 0, 10) : $user->pasien->pasien_tgllahir->format('Y-m-d')) : null,
+                'alamat' => $user->pasien->pasien_alamat,
+                'nobpjs' => $user->pasien->pasien_nobpjs,
+                'goldarah' => $user->pasien->pasien_goldarah,
+                'alergiobat' => $user->pasien->pasien_alergiobat,
+                'poli' => $user->pasien->poli?->poli_nama,
+            ];
+        }
+
+        if ($user->user_role === 'dokter' && $user->dokter) {
+            return [
+                'sip' => $user->dokter->dokter_sip,
+                'spesialisasi' => $user->dokter->dokter_spesialisasi,
+                'poli' => $user->dokter->poli?->poli_nama,
+            ];
+        }
+
+        if ($user->user_role === 'staf' && $user->staf) {
+            return [
+                'jabatan' => $user->staf->staf_jabatan,
+                'shift' => $user->staf->staf_shift,
+            ];
+        }
+
+        return null;
     }
 }
