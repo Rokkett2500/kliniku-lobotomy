@@ -2,10 +2,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 import LoginView from '../views/auth/LoginView.vue'
 import AdminDokterLoginView from '../views/auth/AdminDokterLoginView.vue'
 import ForgotPasswordView from '../views/auth/ForgotPasswordView.vue'
-import ForgotPasswordOtpView from '../views/auth/ForgotPasswordOtpView.vue'
 import ResetPasswordView from '../views/auth/ResetPasswordView.vue'
 import RegisterView from '../views/auth/RegisterView.vue'
-import OtpView from '../views/auth/OtpView.vue'
 import PatientLayout from '../layouts/PatientLayout.vue'
 import BerandaView from '../views/pasien/BerandaView.vue'
 import BookingView from '../views/pasien/BookingView.vue'
@@ -49,19 +47,9 @@ const router = createRouter({
       component: RegisterView
     },
     {
-      path: '/verifikasi-otp',
-      name: 'verifikasi-otp',
-      component: OtpView
-    },
-    {
       path: '/lupa-kata-sandi',
       name: 'lupa-kata-sandi',
       component: ForgotPasswordView
-    },
-    {
-      path: '/lupa-kata-sandi/verifikasi-otp',
-      name: 'lupa-kata-sandi-otp',
-      component: ForgotPasswordOtpView
     },
     {
       path: '/reset-kata-sandi',
@@ -139,9 +127,7 @@ const publicRoutes = [
   '/login',
   '/login/admin-dokter',
   '/register',
-  '/verifikasi-otp',
   '/lupa-kata-sandi',
-  '/lupa-kata-sandi/verifikasi-otp',
   '/reset-kata-sandi',
   '/tv',
 ]
@@ -150,9 +136,7 @@ const authOnlyPages = [
   '/login',
   '/login/admin-dokter',
   '/register',
-  '/verifikasi-otp',
   '/lupa-kata-sandi',
-  '/lupa-kata-sandi/verifikasi-otp',
   '/reset-kata-sandi',
 ]
 

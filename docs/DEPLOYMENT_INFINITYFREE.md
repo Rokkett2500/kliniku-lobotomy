@@ -55,7 +55,7 @@ Sebelum memulai proses *build* dan *upload*, periksa 4 hal penting berikut agar 
    - **Dilarang keras meng-upload `frontend/node_modules/` (~96 MB), `.git/`, `tests/`, dan `docs/`**.
 4. **Konektivitas Outbound SMTP (`smtp.gmail.com:587`)**
    - Sebagian server shared hosting gratis InfinityFree memblokir port SMTP keluar (`587`/`465`) untuk mencegah penyalahgunaan spam.
-   - Periksa di `backend/app/Http/Controllers/Api/LoginController.php`: ketika `APP_ENV=production`, kegagalan mengirim email OTP mengembalikan HTTP `500`. Lakukan *smoke test* pengiriman OTP setelah deploy; jika hosting memblokir port 587, pertimbangkan menggunakan layanan SMTP HTTP API (Resend/Postmark yang didukung Laravel) atau VPS/PaaS untuk host backend.
+   - Email dipakai untuk e-tiket booking dan notifikasi antrean. Lakukan *smoke test* kunjungan setelah deploy; jika hosting memblokir port 587, pertimbangkan layanan SMTP HTTP API (Resend/Postmark yang didukung Laravel) atau VPS/PaaS untuk host backend.
 
 ---
 
@@ -362,12 +362,12 @@ Setelah seluruh berkas dan database siap, uji komponen berikut melalui browser:
    - Buka `https://namadomain.infinityfreeapp.com/api/display/tv` $\rightarrow$ Harus mengembalikan JSON status TV monitor (`"status": "success"`).
 3. **Uji Frontend SPA & Refresh History Mode**:
    - Buka `https://namadomain.infinityfreeapp.com/` $\rightarrow$ Harus tampil halaman **Login KLINIKU** (`LoginView.vue`), lalu tekan **F5 / Refresh** di browser pada halaman `/login`, `/register`, dan `/tv` $\rightarrow$ Tidak boleh 404 Not Found.
-4. **Uji Alur Login 3 Role + Email OTP + JWT**:
-   - **Pasien**: Login di `/login` dengan NIK `3372020912254658` & password `Pasien123!`, centang reCAPTCHA v2 $\rightarrow$ Cek OTP masuk ke email `lintarkertapati@student.uns.ac.id` $\rightarrow$ Verifikasi OTP $\rightarrow$ Pastikan masuk ke `/beranda` dan `GET /api/me` sukses (`200 OK`).
-   - **Dokter**: Login di `/login` dengan email `sitinurhaliza4523@gmail.com` & password `Dokter123!` $\rightarrow$ Verifikasi OTP $\rightarrow$ Pastikan masuk ke `/dokter`.
-   - **Admin Loket**: Login di `/login` dengan email `rinawijayanti771@gmail.com` & password `Admin123!` $\rightarrow$ Verifikasi OTP $\rightarrow$ Pastikan masuk ke `/admin`.
+4. **Uji Alur Login 3 Role + JWT**:
+   - **Pasien**: Login di `/login` dengan NIK `3372020912254658` & password `Pasien123!`, centang reCAPTCHA v2 $\rightarrow$ Pastikan langsung masuk ke `/beranda` dan `GET /api/me` sukses (`200 OK`).
+   - **Dokter**: Login di `/login` dengan email `sitinurhaliza4523@gmail.com` & password `Dokter123!` $\rightarrow$ Pastikan masuk ke `/dokter`.
+   - **Admin Loket**: Login di `/login` dengan email `rinawijayanti771@gmail.com` & password `Admin123!` $\rightarrow$ Pastikan masuk ke `/admin`.
 5. **Uji Lupa Kata Sandi, QR Code & Scanner Kamera**:
-   - **Lupa Kata Sandi (`/lupa-kata-sandi`)**: Masukkan NIK `3179093398983928` & email `jakesim0067@gmail.com` + reCAPTCHA $\rightarrow$ pastikan menerima email OTP reset kata sandi via SMTP.
+   - **Lupa Kata Sandi (`/lupa-kata-sandi`)**: Masukkan NIK `3179093398983928` & email `jakesim0067@gmail.com` + reCAPTCHA $\rightarrow$ pastikan diarahkan ke halaman kata sandi baru, lalu login dengan kata sandi baru.
    - **QR Code & Kamera Scanner**: Pastikan situs diakses melalui **`https://`** (wajib agar izin kamera `html5-qrcode` aktif di browser), buat booking (H+1 s/d H+7) atau unduh e-tiket PDF, lalu uji pemindaian QR lewat **Aktifkan Kamera Scanner** atau **Scan dari Gambar** di `/admin`.
 
 ---
@@ -383,4 +383,4 @@ Setelah seluruh berkas dan database siap, uji komponen berikut melalui browser:
 | **401 Unauthorized terus menerus meski Bearer token dikirim** | Apache FastCGI/CGI membuang header `Authorization`. | Pastikan baris `RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]` ada di `.htaccess`. |
 | **500 Server Error tanpa detail / gagal tulis session/view** | Permission `storage/` atau `bootstrap/cache/` bukan writable, atau `APP_KEY` kosong. | Set CHMOD `775` / `777` rekursif pada `storage/` & `bootstrap/cache/`, pastikan `APP_KEY` terisi di `.env`. |
 | **Widget reCAPTCHA menampilkan *Invalid domain for site key*** | Domain `.infinityfreeapp.com` belum di-whitelist. | Tambahkan domain InfinityFree Anda di Google reCAPTCHA Admin Console. |
-| **500 `Gagal mengirimkan kode OTP` saat login** | Firewall outbound port 587/465 pada free hosting InfinityFree memblokir SMTP Gmail. | Pastikan App Password Gmail benar; jika port 587 memang diblokir oleh firewall InfinityFree, gunakan layanan SMTP berbasis HTTPS API atau hosting VPS/PaaS untuk backend. |
+| **Email e-tiket / panggilan antrean tidak terkirim** | Firewall outbound port 587/465 pada free hosting InfinityFree memblokir SMTP Gmail. | Pastikan App Password Gmail benar; jika port 587 memang diblokir, gunakan layanan SMTP berbasis HTTPS API atau hosting VPS/PaaS untuk backend. |

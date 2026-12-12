@@ -27,7 +27,7 @@ Semua berkas di-upload ke dalam folder **`/htdocs`**:
 ├── bootstrap/                 <-- Inisialisasi app (~48 KB)
 ├── config/                    <-- Konfigurasi database & service (~72 KB)
 ├── database/                  <-- Migrations (~50 KB)
-├── resources/                 <-- Template Blade Email OTP (resources/views/emails/otp.blade.php)
+├── resources/                 <-- Template Blade email (resources/views/emails/*.blade.php)
 ├── routes/                    <-- Definisi rute API (~16 KB)
 ├── storage/                   <-- Folder writable (Wajib CHMOD 775/777)
 ├── vendor/                    <-- Dependensi Composer produksi (hasil: composer install --no-dev)
@@ -61,7 +61,7 @@ Folder proyek lokal tampak sangat besar terutama karena folder **`node_modules` 
 | **`bootstrap/`** | File inisialisasi aplikasi (`app.php`, `providers.php`, folder `cache/`). |
 | **`config/`** | Seluruh konfigurasi Laravel (`app.php`, `database.php`, `mail.php`, dll). |
 | **`database/`** | Folder migrasi database. |
-| **`resources/`** | Template Blade email OTP (`views/emails/otp.blade.php`). |
+| **`resources/`** | Template Blade email (`views/emails/booking_confirmed.blade.php`, `queue_called.blade.php`). |
 | **`routes/`** | Rute API (`routes/api.php`, `routes/console.php`). |
 | **`storage/`** | Folder penyimpanan sesi, cache, dan log (kosongkan isinya, set permission `775`). |
 | **`vendor/`** | Framework Laravel dan library JWT (**wajib dirampingkan dengan `--no-dev`**). |

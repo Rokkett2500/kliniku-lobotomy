@@ -13,8 +13,8 @@ Dokumen ini menjelaskan arsitektur teknis, struktur direktori, fungsi setiap fil
    - **Container Runtime**: Docker (`shinsenter/laravel:php8.4-nginx` di port `8080:80`).
    - **Basis Data Relasional**: MySQL 8.4.11 (`mysql:8.4.11` di container `kliniku-db`, port `3306:3306`).
    - **Autentikasi & Otorisasi**: Stateless JWT (`firebase/php-jwt: ^7.2`, HS256, TTL 24 jam) + RBAC Middleware (`pasien`, `dokter`, `staf`).
-   - **Keamanan & Proteksi**: Password hashing `bcrypt` (`BCRYPT_ROUNDS=12`), Google reCAPTCHA v2 (`siteverify`), Two-Factor Authentication via 6-Digit Email OTP (SMTP Gmail TLS `smtp.gmail.com:587`), Enkripsi Simetris **AES-256-CBC** pada Rekam Medis (mandat UU PDP No. 27/2022), Rate Limiting (`throttle:*`), dan Prepared Statements via Eloquent ORM/PDO.
-   - **Saluran Notifikasi**: Seluruh notifikasi OTP, e-Tiket booking, dan pemanggilan antrean menggunakan **SMTP Email** (menggantikan WhatsApp).
+   - **Keamanan & Proteksi**: Password hashing `bcrypt` (`BCRYPT_ROUNDS=12`), Google reCAPTCHA v2 (`siteverify`), Enkripsi Simetris **AES-256-CBC** pada Rekam Medis (mandat UU PDP No. 27/2022), Rate Limiting (`throttle:*`), dan Prepared Statements via Eloquent ORM/PDO.
+   - **Saluran Notifikasi**: Notifikasi e-Tiket booking dan pemanggilan antrean menggunakan **SMTP Email** (menggantikan WhatsApp).
 
 2. **`frontend/` — Single Page Application (SPA)**
    - **Framework**: Vue 3 (`^3.5.42`) menggunakan Composition API (`<script setup>`).
@@ -50,8 +50,6 @@ flowchart LR
 3. **Throttling (`backend/app/Providers/AppServiceProvider.php`)**:
    - `api`: 60 req/menit (per `user_id` atau IP).
    - `login`: 5 percobaan/menit (per `identifier`/`email`/`nik` + IP).
-   - `otp`: 5 percobaan/menit per IP.
-   - `otp_resend`: 3 permintaan/menit per IP.
    - `forgot_password`: 5 percobaan/menit (per `nik`/`email`/`reset_session_id` + IP).
 4. **Stateless Auth & Role Guard**:
    - `JwtAuthenticate` mengekstrak `Bearer` token, mendekode payload HS256 lewat `JwtService`, memuat relasi profil (`pasien.poli`, `dokter.poli`, `staf`), memeriksa `user_status === 'aktif'`, dan mengikat `$user` ke request.
@@ -121,7 +119,7 @@ erDiagram
 | `backend/bootstrap/app.php` | Pendaftaran routing (`web.php`, `api.php`), alias middleware (`jwt.auth`, `role`), dan penangan exception JSON untuk prefix `api/*`. |
 | `backend/config/services.php` | Menyediakan `config('services.recaptcha.*')` dan `config('services.jwt.*')`. |
 | `backend/phpunit.xml` | Konfigurasi isolasi lingkungan uji (`sqlite :memory:`, `BCRYPT_ROUNDS=4`, `MAIL_MAILER=array`, `CACHE_STORE=array`). Catatan: beberapa test feature tetap terhubung ke container MySQL jika DB test dikonfigurasi atau override di runtime Docker. |
-| `backend/app/Providers/AppServiceProvider.php` | Mendefinisikan 4 `RateLimiter` (`api`, `login`, `otp`, `otp_resend`) berbasis IP/kredensial. |
+| `backend/app/Providers/AppServiceProvider.php` | Mendefinisikan 3 `RateLimiter` (`api`, `login`, `forgot_password`) berbasis IP/kredensial. |
 | `backend/routes/api.php` | Mendefinisikan seluruh 52 route API dalam closure `$registerApiRoutes` dan me-mount ke prefix `v1` dan root `/api`. |
 
 #### B. Database Migrations (`backend/database/migrations/`)
@@ -143,7 +141,7 @@ erDiagram
 | :--- | :--- |
 | `DatabaseSeeder.php` | Menjalankan urutan seeder: `PoliSeeder` -> `DokterSeeder` -> `StafSeeder` -> `PasienSeeder`. |
 | `PoliSeeder.php` | Mengisi 5 poliklinik default menggunakan `insertOrIgnore`. |
-| `DokterSeeder.php` | Mengisi 5 akun dokter (`USR-DOC-001` s/d `USR-DOC-005`, password `Dokter123!`) beserta jadwal Senin-Jumat. Termasuk email uji SMTP OTP `sitinurhaliza4523@gmail.com` (`USR-DOC-002`) dan `ratnakartika134@gmail.com` (`USR-DOC-004`). |
+| `DokterSeeder.php` | Mengisi 5 akun dokter (`USR-DOC-001` s/d `USR-DOC-005`, password `Dokter123!`) beserta jadwal Senin-Jumat. Termasuk akun uji `sitinurhaliza4523@gmail.com` (`USR-DOC-002`) dan `ratnakartika134@gmail.com` (`USR-DOC-004`). |
 | `StafSeeder.php` | Mengisi 2 akun admin loket (`USR-ADM-001`, `USR-ADM-002`, password `Admin123!`), termasuk `rinawijayanti771@gmail.com` (`USR-ADM-001`). |
 | `PasienSeeder.php` | Mengisi 100 data pasien awal (`USR-PAS-0001` `Yusuf Hidayat` dengan NIK `3372020912254658` dan email `lintarkertapati@student.uns.ac.id`, password `Pasien123!`, serta 99 pasien dummy lain). |
 
@@ -174,8 +172,8 @@ erDiagram
 | Controller | Scope User Story | Tanggung Jawab Utama |
 | :--- | :--- | :--- |
 | `RegisterController.php` | **US-01** | `register` (auto-ID `USR-PAS-XXXX`, auto-RM `RM-YYYY-XXXX`, auto-decode gender/tanggal lahir dari NIK `parseNikDetails`), `checkNik`, `getPoliList`. |
-| `LoginController.php` | **US-01** | `login` (reCAPTCHA + wajib NIK untuk pasien / wajib Email untuk dokter & staf + kirim Email OTP 6 digit di Cache 5 menit), `verifyOtp` (maks. 5 salah sebelum sesi terkunci + terbit JWT), `resendOtp`, `me`, `updateProfile` (`PUT /me`), `changePassword` (`PUT /me/password`), `logout`. |
-| `PasswordResetController.php` | **US-01** | `forgotPassword` (validasi 16 digit NIK + Email + reCAPTCHA + kirim OTP reset via SMTP), `resendOtp`, `verifyOtp` (konsumsi OTP sekali pakai + terbit `reset_token` SHA-256), `resetPassword` (validasi `reset_token` + update password bcrypt). |
+| `LoginController.php` | **US-01** | `login` (reCAPTCHA + wajib NIK untuk pasien / wajib Email untuk dokter & staf + langsung menerbitkan JWT), `me`, `updateProfile` (`PUT /me`), `changePassword` (`PUT /me/password`), `logout`. |
+| `PasswordResetController.php` | **US-01** | `forgotPassword` (validasi 16 digit NIK + Email + reCAPTCHA + terbit `reset_token` SHA-256), `resetPassword` (validasi `reset_token` + update password bcrypt). |
 | `BookingController.php` | **US-03** | `getDokterList`, `cekKuota`, `store` (booking online + cegah duplikasi hari sama + kirim `BookingConfirmedMail`), `getTiket`, `cancel`, `ubahJadwal` (`PUT /booking/{id}/ubah-jadwal` tanpa mengganti kode QR e-tiket). |
 | `QueueTrackerController.php` | **US-02** | `antreanSaya` (`?tipe=aktif|riwayat|semua`), `liveTracking` (nomor sedang dilayani, sisa pasien di depan, estimasi tunggu 10 menit/pasien), `poliHariIni`, `tvDisplay` (status per poli, `nama_loket`, `teks_tts`, `panggilan_terbaru`, `daftar_antrean_berikutnya`). |
 | `LoketController.php` | **US-04 & US-08** | `checkInQr` (validasi tanggal hari ini), `pendaftaranWalkin` (pasien lama via `pasien_user_id` atau pasien baru + langsung `menunggu`), `cariPasien` (cari by NIK tepat 16 digit atau keyword `q`), `panggil` & `panggilUlang` (increment `antrean_panggilan_ke` + `QueueCalledMail` via SMTP), `lewati`, `layani` (`staf` dan `dokter` pemilik antrean), `selesai`, `antreanHariIni`. |
@@ -188,8 +186,6 @@ erDiagram
 #### G. Mailables, Email Views & Tests
 | Path File | Fungsi |
 | :--- | :--- |
-| `app/Mail/OtpMail.php` + `resources/views/emails/otp.blade.php` | Template email OTP 6 digit verifikasi login dengan batas kedaluwarsa. |
-| `app/Mail/ResetPasswordOtpMail.php` + `resources/views/emails/reset_password_otp.blade.php` | Template email OTP 6 digit khusus pemulihan/reset kata sandi via SMTP. |
 | `app/Mail/BookingConfirmedMail.php` + `resources/views/emails/booking_confirmed.blade.php` | Template e-Tiket janji temu dengan nomor antrean & kode QR check-in. |
 | `app/Mail/QueueCalledMail.php` + `resources/views/emails/queue_called.blade.php` | Template email panggilan giliran pasien (pengganti notifikasi WhatsApp). |
 | `tests/Feature/*.php` | 9 suite uji fitur + 1 unit test (73 test cases, 751 assertions): `AuthLoginTest`, `PasswordResetTest`, `PatientRegistrationTest`, `SecurityFeaturesTest`, `BookingTest`, `QueueTrackerTest`, `LoketTest`, `DokterPoliAndRekamMedisTest`, `AdminJadwalAndLaporanTest`. |
@@ -199,9 +195,9 @@ erDiagram
 | :--- | :--- |
 | `package.json`, `vite.config.js`, `index.html`, `src/assets/main.css` | Konfigurasi Vue 3 + Vite 8 + Tailwind CSS v4 dengan font `Plus Jakarta Sans`, library `qrcode` & `html5-qrcode`, serta tema `#FFF7FA` / `#6D314F`. |
 | `src/services/api.js` | Instance Axios (`baseURL: VITE_API_BASE_URL \|\| 'http://localhost:8080/api'`) dengan interceptor Bearer token dan modul `authApi`, `publicApi`, `pasienApi`, `dokterApi`, `loketApi`, `adminApi`. |
-| `src/router/router.js` & `src/router/index.js` | Definisi rute SPA untuk Auth (`/login`, `/register`, `/verifikasi-otp`, `/lupa-kata-sandi`, `/lupa-kata-sandi/verifikasi-otp`, `/reset-kata-sandi`), Pasien (`/beranda`, `/booking`, `/riwayat`, `/profil`), Dokter (`/dokter`), Admin (`/admin`, `/admin/pendaftaran`, `/admin/jadwal`, `/admin/laporan`), dan TV (`/tv`). |
+| `src/router/router.js` & `src/router/index.js` | Definisi rute SPA untuk Auth (`/login`, `/register`, `/lupa-kata-sandi`, `/reset-kata-sandi`), Pasien (`/beranda`, `/booking`, `/riwayat`, `/profil`), Dokter (`/dokter`), Admin (`/admin`, `/admin/pendaftaran`, `/admin/jadwal`, `/admin/laporan`), dan TV (`/tv`). |
 | `src/layouts/PatientLayout.vue`, `src/components/*`, `src/utils/*` | Layout responsif mobile-first pasien (`PatientHeader.vue`, `PatientBottomNav.vue`), `AdminLogoutModal.vue`, `QrCodeDisplay.vue` (generator QR nyata via `qrcode`), `ticketPdf.js` (e-Tiket PDF dengan QR scannable), dan `reportExport.js`. |
-| `src/views/auth/*.vue` | `LoginView.vue` & `AdminDokterLoginView.vue` (widget reCAPTCHA v2), `OtpView.vue` (verifikasi 6 digit + countdown), `RegisterView.vue` (auto-check NIK), serta alur lupa sandi (`ForgotPasswordView.vue`, `ForgotPasswordOtpView.vue`, `ResetPasswordView.vue`). |
+| `src/views/auth/*.vue` | `LoginView.vue` & `AdminDokterLoginView.vue` (widget reCAPTCHA v2), `RegisterView.vue` (auto-check NIK), serta alur lupa sandi (`ForgotPasswordView.vue`, `ResetPasswordView.vue`). |
 | `src/views/pasien/*.vue` | `BerandaView.vue` (live tracker + modal QR tiket + reschedule), `BookingView.vue` (stepper booking H+1..H+7 + cek kuota + e-tiket QR & PDF), `RiwayatView.vue` (RME terdekripsi), `ProfilView.vue` (edit profil `PUT /me` & sandi `PUT /me/password`). |
 | `src/views/dokter/DokterDashboardView.vue` | Antrean dokter poliklinik hari ini, lihat riwayat pasien, form pemeriksaan ICD-10 + tanda vital + tindakan + resep + catatan dokter. |
 | `src/views/admin/*.vue` | `DashboardView.vue` (scanner kamera `html5-qrcode` + scan dari gambar + input manual check-in QR, panggil/recall/skip/layani), `PendaftaranView.vue` (walk-in + cek NIK), `JadwalKuotaView.vue` (jadwal, kuota, status cuti), `LaporanView.vue` (tabel kunjungan + cetak PDF + ekspor CSV). |
@@ -211,11 +207,10 @@ erDiagram
 
 ## 5. Cara Kerja Fitur Utama & Aturan Bisnis
 
-1. **Autentikasi Role-Aware, Two-Factor Email OTP & Reset Sandi SMTP**:
+1. **Autentikasi Role-Aware & Reset Sandi**:
    - Registrasi (`POST /register`) menerbitkan `USR-PAS-XXXX`, `RM-YYYY-XXXX`, dan mengekstrak tanggal lahir + jenis kelamin dari struktur NIK Indonesia (tanggal lahir wanita pada NIK ditambah +40).
-   - Login (`POST /login`) memverifikasi reCAPTCHA v2 lalu memisahkan aturan autentikasi berdasarkan peran: **Pasien wajib memakai NIK (16 digit)**, sedangkan **Dokter dan Admin wajib memakai Email**. Password diverifikasi dengan bcrypt, kemudian OTP 6 digit disimpan di `Cache` selama 300 detik dan dikirim ke email pengguna via SMTP Gmail TLS.
-   - Verifikasi OTP (`POST /verify-otp`) bersifat *single-use*; jika salah 5 kali, sesi langsung dihapus (`locked`).
-   - Pemulihan Kata Sandi (`POST /forgot-password` $\rightarrow$ `/forgot-password/verify-otp` $\rightarrow$ `/reset-password`): memvalidasi kecocokan 16 digit NIK + email + reCAPTCHA, mengirim OTP reset sandi via SMTP (`ResetPasswordOtpMail`), menukar OTP sekali pakai dengan `reset_token` (SHA-256, TTL 600 detik), lalu memperbarui hash password pengguna.
+   - Login (`POST /login`) memverifikasi reCAPTCHA v2 lalu memisahkan aturan autentikasi berdasarkan peran: **Pasien wajib memakai NIK (16 digit)**, sedangkan **Dokter dan Admin wajib memakai Email**. Password diverifikasi dengan bcrypt, lalu JWT (HS256, 24 jam) langsung diterbitkan.
+   - Pemulihan Kata Sandi (`POST /forgot-password` $\rightarrow$ `/reset-password`): memvalidasi kecocokan 16 digit NIK + email + reCAPTCHA, menerbitkan `reset_token` (SHA-256, TTL 600 detik), lalu memperbarui hash password pengguna.
 2. **Quota Engine & Reschedule Tanpa Ganti QR**:
    - Booking online (`POST /booking`) hanya mengizinkan tanggal antara **esok hari (H+1) hingga H+7** (`isDateAllowed`) pada hari dokter memiliki jadwal berstatus `aktif`, serta membatasi 1 pasien maksimal 1 antrean aktif pada tanggal yang sama.
    - Alokasi nomor antrean menggunakan baris terkunci (`lockForUpdate()`) per poliklinik & tanggal agar tidak pernah terjadi nomor ganda.

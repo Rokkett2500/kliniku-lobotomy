@@ -4,17 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\LoginRequest;
-use App\Mail\OtpMail;
 use App\Models\User;
 use App\Services\JwtService;
 use App\Services\RecaptchaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 
@@ -123,156 +119,12 @@ class LoginController extends Controller
             ], 422);
         }
 
-        // 5. Generate 6-Digit OTP Code & Session ID
-        $otpCode = sprintf('%06d', random_int(100000, 999999));
-        $sessionId = 'otp_' . bin2hex(random_bytes(16));
-        $expiresIn = 300; // 5 minutes
-
-        // Store session in Cache
-        Cache::put('email_otp_session_' . $sessionId, [
-            'user_id' => $user->user_id,
-            'user_nik' => $user->user_nik,
-            'email' => $user->user_email,
-            'otp_code' => $otpCode,
-            'expires_at' => now()->addSeconds($expiresIn)->timestamp,
-        ], now()->addSeconds($expiresIn + 30));
-
-        // 6. Send OTP Email via SMTP
-        $isSimulation = false;
-        try {
-            Mail::to($user->user_email)->send(new OtpMail($user->user_nama, $otpCode, $expiresIn));
-        } catch (\Throwable $e) {
-            Log::warning('SMTP Mail sending failed: ' . $e->getMessage(), [
-                'user_id' => $user->user_id,
-                'email' => $user->user_email,
-            ]);
-
-            // In local/testing environment, fallback gracefully if outbound SMTP port is blocked
-            if (app()->environment('local', 'testing')) {
-                $isSimulation = true;
-            } else {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Gagal mengirimkan kode OTP ke email Anda. Silakan coba kembali sesaat lagi.',
-                    'error' => config('app.debug') ? $e->getMessage() : null,
-                ], 500);
-            }
-        }
-
-        $maskedEmail = $this->maskEmail($user->user_email);
-
-        $responsePayload = [
-            'success' => true,
-            'message' => "Kredensial dan reCAPTCHA valid. Kode OTP 6 digit telah dikirimkan ke email {$maskedEmail}.",
-            'step' => 'otp_verification',
-            'data' => [
-                'otp_session_id' => $sessionId,
-                'request_id' => $sessionId, // alias for backward compatibility
-                'channel' => 'email',
-                'masked_email' => $maskedEmail,
-                'expires_in' => $expiresIn,
-                'action_guide' => "Buka kotak masuk atau folder spam email {$maskedEmail}, salin 6 digit kode OTP, lalu verifikasi pada endpoint /api/v1/verify-otp.",
-            ],
-        ];
-
-        if ($isSimulation) {
-            $responsePayload['is_simulation'] = true;
-            $responsePayload['note'] = 'Mode Pengujian Lokal: Koneksi SMTP ke internet dibatasi oleh firewall, kode OTP tersimpan di sesi untuk verifikasi.';
-            $responsePayload['data']['preview_otp'] = $otpCode;
-        }
-
-        return response()->json($responsePayload, 200);
-    }
-
-    /**
-     * Step 2: Validate 6-Digit Email OTP Code & Issue JWT Bearer Token.
-     */
-    public function verifyOtp(Request $request): JsonResponse
-    {
-        $validator = Validator::make($request->all(), [
-            'otp_session_id' => ['nullable', 'string'],
-            'request_id' => ['nullable', 'string'],
-            'otp_code' => ['nullable', 'string'],
-            'code' => ['nullable', 'string'],
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Parameter tidak valid.',
-                'errors' => $validator->errors(),
-            ], 422);
-        }
-
-        $sessionId = $request->input('otp_session_id') ?: $request->input('request_id');
-        $inputCode = trim((string) ($request->input('otp_code') ?: $request->input('code')));
-
-        if (empty($sessionId)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Parameter otp_session_id (atau request_id) wajib disertakan.',
-            ], 422);
-        }
-
-        if (empty($inputCode)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Kode OTP 6 digit wajib dimasukkan.',
-            ], 422);
-        }
-
-        $session = Cache::get('email_otp_session_' . $sessionId);
-
-        if (!$session) {
-            return response()->json([
-                'success' => false,
-                'status' => 'expired',
-                'message' => 'Sesi verifikasi OTP tidak ditemukan atau telah kedaluwarsa. Silakan lakukan login ulang.',
-            ], 410);
-        }
-
-        // Validate OTP code
-        if ($inputCode !== (string) $session['otp_code']) {
-            $failedAttempts = ($session['failed_attempts'] ?? 0) + 1;
-            if ($failedAttempts >= 5) {
-                Cache::forget('email_otp_session_' . $sessionId);
-                return response()->json([
-                    'success' => false,
-                    'status' => 'locked',
-                    'message' => 'Terlalu banyak percobaan kode OTP yang salah. Sesi telah dibatalkan demi keamanan. Silakan login ulang.',
-                ], 422);
-            }
-
-            $session['failed_attempts'] = $failedAttempts;
-            $remainingSeconds = max(1, ($session['expires_at'] ?? now()->timestamp) - now()->timestamp);
-            Cache::put('email_otp_session_' . $sessionId, $session, $remainingSeconds);
-
-            $attemptsLeft = 5 - $failedAttempts;
-            return response()->json([
-                'success' => false,
-                'status' => 'invalid_code',
-                'message' => "Kode OTP yang Anda masukkan salah. Sisa kesempatan: {$attemptsLeft} kali.",
-                'attempts_left' => $attemptsLeft,
-            ], 422);
-        }
-
-        /** @var User|null $user */
-        $user = User::with(['pasien.poli', 'dokter.poli', 'staf'])->find($session['user_id']);
-
-        if (!$user) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Pengguna tidak ditemukan dalam sistem.',
-            ], 404);
-        }
-
-        // Issue JWT token
+        // 5. Issue JWT Bearer Token (email verification removed)
         $token = $this->jwtService->generateToken($user);
-        Cache::forget('email_otp_session_' . $sessionId);
 
         return response()->json([
             'success' => true,
-            'message' => 'Verifikasi OTP email berhasil! Selamat datang di Portal KLINIKU.',
+            'message' => 'Login berhasil! Selamat datang di Portal KLINIKU.',
             'data' => [
                 'status' => 'verified',
                 'user' => [
@@ -292,80 +144,6 @@ class LoginController extends Controller
                 ],
             ],
         ], 200);
-    }
-
-    /**
-     * Resend verification request (send new OTP code).
-     */
-    public function resendOtp(Request $request): JsonResponse
-    {
-        $sessionId = $request->input('otp_session_id') ?: $request->input('request_id');
-        $session = $sessionId ? Cache::get('email_otp_session_' . $sessionId) : null;
-
-        if (!$session) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Sesi verifikasi sebelumnya tidak ditemukan atau telah kedaluwarsa. Silakan login kembali.',
-            ], 404);
-        }
-
-        $user = User::find($session['user_id']);
-        if (!$user) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Pengguna tidak ditemukan.',
-            ], 404);
-        }
-
-        Cache::forget('email_otp_session_' . $sessionId);
-
-        $newOtpCode = sprintf('%06d', random_int(100000, 999999));
-        $newSessionId = 'otp_' . bin2hex(random_bytes(16));
-        $expiresIn = 300;
-
-        Cache::put('email_otp_session_' . $newSessionId, [
-            'user_id' => $user->user_id,
-            'user_nik' => $user->user_nik,
-            'email' => $user->user_email,
-            'otp_code' => $newOtpCode,
-            'expires_at' => now()->addSeconds($expiresIn)->timestamp,
-        ], now()->addSeconds($expiresIn + 30));
-
-        $isSimulation = false;
-        try {
-            Mail::to($user->user_email)->send(new OtpMail($user->user_nama, $newOtpCode, $expiresIn));
-        } catch (\Throwable $e) {
-            Log::warning('Resend SMTP Mail failed: ' . $e->getMessage());
-            if (app()->environment('local', 'testing')) {
-                $isSimulation = true;
-            } else {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Gagal mengirimkan kode OTP baru ke email Anda.',
-                ], 500);
-            }
-        }
-
-        $maskedEmail = $this->maskEmail($user->user_email);
-
-        $responsePayload = [
-            'success' => true,
-            'message' => "Kode OTP baru telah berhasil dikirimkan ke email {$maskedEmail}.",
-            'data' => [
-                'otp_session_id' => $newSessionId,
-                'request_id' => $newSessionId,
-                'channel' => 'email',
-                'masked_email' => $maskedEmail,
-                'expires_in' => $expiresIn,
-            ],
-        ];
-
-        if ($isSimulation) {
-            $responsePayload['is_simulation'] = true;
-            $responsePayload['data']['preview_otp'] = $newOtpCode;
-        }
-
-        return response()->json($responsePayload, 200);
     }
 
     /**

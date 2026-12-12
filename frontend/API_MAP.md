@@ -15,11 +15,7 @@ Dokumen ini memetakan seluruh endpoint REST API backend Laravel (`backend/routes
 | `POST` | `/check-nik` | `/v1/check-nik` | Cek apakah NIK sudah terdaftar (registrasi pasien) | `{ nik }` |
 | `POST` | `/register` | `/v1/register` | Registrasi akun pasien baru & generate No. RM | `{ nik, nama, nowa, email, tgllahir, jeniskelamin, alamat, password, password_confirmation }` |
 | `POST` | `/login` | `/v1/login` | Login terpisah per role + reCAPTCHA v2 | Pasien: `{ nik, password, recaptcha_token }` • Admin/Dokter: `{ email, password, recaptcha_token }` |
-| `POST` | `/verify-otp` | `/v1/verify-otp` | Verifikasi OTP 6-digit email pasien untuk mendapatkan JWT | `{ nik, otp }` |
-| `POST` | `/resend-otp` | `/v1/resend-otp` | Kirim ulang kode OTP ke email terdaftar | `{ otp_session_id }` |
-| `POST` | `/forgot-password` | `/v1/forgot-password` | Minta OTP reset kata sandi via SMTP Email | `{ nik, email, recaptcha_token }` |
-| `POST` | `/forgot-password/resend-otp` | `/v1/forgot-password/resend-otp` | Kirim ulang OTP reset kata sandi | `{ reset_session_id }` |
-| `POST` | `/forgot-password/verify-otp` | `/v1/forgot-password/verify-otp` | Verifikasi OTP reset sandi & terbitkan `reset_token` | `{ reset_session_id, otp_code }` |
+| `POST` | `/forgot-password` | `/v1/forgot-password` | Minta reset token kata sandi (NIK + email + reCAPTCHA) | `{ nik, email, recaptcha_token }` |
 | `POST` | `/reset-password` | `/v1/reset-password` | Simpan kata sandi baru dengan one-time `reset_token` | `{ reset_session_id, reset_token, password, password_confirmation }` |
 
 ---

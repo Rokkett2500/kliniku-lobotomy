@@ -33,30 +33,12 @@ $registerApiRoutes = function (): void {
         Route::post('/auth/login', [LoginController::class, 'login']);
     });
 
-    // OTP Verification & Resend
-    Route::middleware('throttle:otp')->group(function () {
-        Route::match(['get', 'post'], '/verify-otp', [LoginController::class, 'verifyOtp']);
-        Route::match(['get', 'post'], '/auth/verify-otp', [LoginController::class, 'verifyOtp']);
-    });
-
-    Route::middleware('throttle:otp_resend')->group(function () {
-        Route::post('/resend-otp', [LoginController::class, 'resendOtp']);
-        Route::post('/auth/resend-otp', [LoginController::class, 'resendOtp']);
-        Route::post('/forgot-password/resend-otp', [PasswordResetController::class, 'resendOtp']);
-        Route::post('/auth/forgot-password/resend-otp', [PasswordResetController::class, 'resendOtp']);
-    });
-
-    // Forgot Password & OTP Reset via Email SMTP (Protected by reCAPTCHA & Rate Limiter)
+    // Forgot Password & Reset via reCAPTCHA + Rate Limiter
     Route::middleware('throttle:forgot_password')->group(function () {
         Route::post('/forgot-password', [PasswordResetController::class, 'forgotPassword']);
         Route::post('/auth/forgot-password', [PasswordResetController::class, 'forgotPassword']);
         Route::post('/reset-password', [PasswordResetController::class, 'resetPassword']);
         Route::post('/auth/reset-password', [PasswordResetController::class, 'resetPassword']);
-    });
-
-    Route::middleware('throttle:otp')->group(function () {
-        Route::post('/forgot-password/verify-otp', [PasswordResetController::class, 'verifyOtp']);
-        Route::post('/auth/forgot-password/verify-otp', [PasswordResetController::class, 'verifyOtp']);
     });
 
     // Booking & Quota Engine Public Endpoints (US-03)

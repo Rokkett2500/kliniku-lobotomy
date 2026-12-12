@@ -124,9 +124,9 @@ const maskEmailAddress = (rawEmail) => {
 
 const saveSessionAndProceed = ({
   resetSessionId,
+  resetToken,
   maskedEmail,
-  expiresIn = 300,
-  previewOtp = '',
+  expiresIn = 600,
 }) => {
   try {
     sessionStorage.setItem(
@@ -135,18 +135,14 @@ const saveSessionAndProceed = ({
         reset_session_id: resetSessionId,
         masked_email: maskedEmail,
         expires_in: expiresIn,
-        preview_otp: previewOtp,
-        reset_token: '',
+        reset_token: resetToken,
       })
     )
   } catch (e) {
     // ignore
   }
 
-  router.push({
-    path: '/lupa-kata-sandi/verifikasi-otp',
-    query: maskedEmail ? { email: maskedEmail } : {},
-  })
+  router.push('/reset-kata-sandi')
 }
 
 const handleSubmit = async () => {
@@ -187,9 +183,9 @@ const handleSubmit = async () => {
     const resData = response.data?.data || {}
     saveSessionAndProceed({
       resetSessionId: resData.reset_session_id || '',
-      maskedEmail: resData.masked_email || maskEmailAddress(trimmedEmail),
-      expiresIn: resData.expires_in || 300,
-      previewOtp: resData.preview_otp || '',
+      resetToken: resData.reset_token || '',
+      maskedEmail: maskEmailAddress(trimmedEmail),
+      expiresIn: resData.expires_in || 600,
     })
   } catch (err) {
     errorMessage.value = extractApiError(
@@ -239,7 +235,7 @@ const handleSubmit = async () => {
           Lupa Kata Sandi
         </h1>
         <p class="text-[#2D2428] text-[13.5px] leading-[1.5] max-w-[330px] m-0">
-          Masukkan NIK dan alamat email yang terdaftar untuk menerima kode verifikasi OTP reset kata sandi.
+          Masukkan NIK dan alamat email yang terdaftar untuk mereset kata sandi akun Anda.
         </p>
       </section>
 

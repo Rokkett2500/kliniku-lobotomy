@@ -46,29 +46,7 @@ class AppServiceProvider extends ServiceProvider
             });
         });
 
-        // 3. OTP Verification Rate Limiter (5 attempts per minute per IP)
-        RateLimiter::for('otp', function (Request $request) {
-            $key = 'otp_verify|' . $request->ip();
-            return Limit::perMinute(5)->by($key)->response(function (Request $request, array $headers) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Terlalu banyak percobaan verifikasi kode OTP. Silakan tunggu 1 menit sebelum mencoba kembali.',
-                ], 429, $headers);
-            });
-        });
-
-        // 4. OTP Resend Rate Limiter (3 requests per minute per IP)
-        RateLimiter::for('otp_resend', function (Request $request) {
-            $key = 'otp_resend|' . $request->ip();
-            return Limit::perMinute(3)->by($key)->response(function (Request $request, array $headers) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Terlalu banyak permintaan kirim ulang kode OTP. Silakan tunggu 1 menit sebelum mencoba kembali.',
-                ], 429, $headers);
-            });
-        });
-
-        // 5. Forgot Password / Reset Rate Limiter (5 attempts per minute per NIK/Email + IP)
+        // 3. Forgot Password / Reset Rate Limiter (5 attempts per minute per NIK/Email + IP)
         RateLimiter::for('forgot_password', function (Request $request) {
             $identity = trim((string) ($request->input('nik') ?? $request->input('email') ?? $request->input('reset_session_id', '')));
             $key = 'forgot_password|' . Str::transliterate(Str::lower($identity)) . '|' . $request->ip();

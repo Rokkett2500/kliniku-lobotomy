@@ -1,6 +1,6 @@
 # Panduan Teknis Verifikasi Bot Google reCAPTCHA v2 (CAPTCHA) — KLINIKU
 
-> **Ringkas**: token reCAPTCHA v2 diverifikasi server-side ke `siteverify` Google sebelum kredensial login diperiksa atau OTP reset kata sandi dikirim. Di `local`/`testing` ada token uji yang di-whitelist. Nomor baris mengacu pada revisi kode saat dokumen ini ditulis.
+> **Ringkas**: token reCAPTCHA v2 diverifikasi server-side ke `siteverify` Google sebelum kredensial login diperiksa atau permintaan reset kata sandi diproses. Di `local`/`testing` ada token uji yang di-whitelist. Nomor baris mengacu pada revisi kode saat dokumen ini ditulis.
 
 ---
 
@@ -48,7 +48,7 @@ sequenceDiagram
     alt Google: success = true
         G-->>API: { success: true }
         API->>API: Verifikasi NIK/email + password
-        API-->>FE: 200 OK -> OTP email
+        API-->>FE: 200 OK + JWT
     else Token tidak valid / kedaluwarsa
         G-->>API: { success: false }
         API-->>FE: 422 Verifikasi reCAPTCHA gagal
@@ -145,7 +145,7 @@ if (!$this->recaptchaService->verify($request->input('recaptcha_token'), $reques
 }
 ```
 
-**Apa yang dilakukan**: OTP reset tidak dikirim sebelum token valid. Endpoint `verify-otp` dan `reset-password` tidak memakai reCAPTCHA.
+**Apa yang dilakukan**: permintaan reset kata sandi tidak diproses sebelum token valid. Endpoint `reset-password` tidak memakai reCAPTCHA.
 
 ### 4.4 Form Request Validation
 
@@ -210,7 +210,7 @@ Domain deployment harus terdaftar di Google reCAPTCHA Admin Console agar widget 
 }
 ```
 
-Token valid → `200 OK` dengan `step: otp_verification` dan `otp_session_id`.
+Token valid → `200 OK` dengan JWT pada `data.authorization.token`.
 
 Token ditolak → `422`:
 
@@ -241,7 +241,7 @@ docker compose exec app php artisan test --filter=SecurityFeaturesTest
 
 | Test | Yang diverifikasi |
 | :--- | :--- |
-| `test_login_succeeds_with_valid_captcha_token` | Token uji `test-valid-token` → `200`, `step: otp_verification`. |
+| `test_login_succeeds_with_valid_captcha_token` | Token uji `test-valid-token` → `200`, JWT terbit. |
 | `test_login_fails_with_invalid_captcha_token` | Service di-mock `false` → `422` dengan pesan `recaptcha_token`. |
 | `test_login_fails_when_captcha_token_is_missing` | Tanpa token → `422` validation error. |
 
@@ -261,7 +261,7 @@ public function test_login_succeeds_with_valid_captcha_token(): void
     $response->assertStatus(200);
     $response->assertJson([
         'success' => true,
-        'step' => 'otp_verification',
+        'data' => ['status' => 'verified'],
     ]);
 }
 ```

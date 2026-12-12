@@ -1,6 +1,6 @@
 # Panduan Teknis Pembatasan Laju Permintaan (Rate Limiting & Throttling) — KLINIKU
 
-> **Ringkas**: lima limiter bernama (`api`, `login`, `otp`, `otp_resend`, `forgot_password`) didefinisikan di `AppServiceProvider::boot()` dan dipasang sebagai middleware `throttle:*` pada grup rute `routes/api.php`. Counter disimpan di cache (`CACHE_STORE`). Nomor baris mengacu pada revisi kode saat dokumen ini ditulis.
+> **Ringkas**: tiga limiter bernama (`api`, `login`, `forgot_password`) didefinisikan di `AppServiceProvider::boot()` dan dipasang sebagai middleware `throttle:*` pada grup rute `routes/api.php`. Counter disimpan di cache (`CACHE_STORE`). Nomor baris mengacu pada revisi kode saat dokumen ini ditulis.
 
 ---
 
@@ -12,13 +12,13 @@
 | Pemasangan | `backend/routes/api.php` via `throttle:*` |
 | Penyimpanan counter | Cache (`database` di lokal/produksi, `array` saat test) |
 | Respons saat limit | JSON `429` + header rate limit |
-| Bukti pengujian | 2 test rate limiting di `SecurityFeaturesTest` |
+| Bukti pengujian | 1 test rate limiting di `SecurityFeaturesTest` |
 
 ---
 
 ## 2. Arsitektur & Cara Kerja
 
-Middleware throttle mengevaluasi request **sebelum** controller atau database disentuh. Alurnya:
+Middleware throttle mengevaluasi request **sebelum** controller atau database disentuh:
 
 1. Ambil kunci limiter (mis. `loginId|IP`).
 2. Baca hit counter dari cache.
@@ -31,8 +31,6 @@ Middleware throttle mengevaluasi request **sebelum** controller atau database di
 | :--- | :--- | :--- | :--- |
 | `api` | 60/menit | `user_id` atau IP | Semua rute `/api/*` & `/api/v1/*` |
 | `login` | 5/menit | `identifier`/`email`/`nik` (lowercase) + IP | `POST /login`, `/auth/login` |
-| `otp` | 5/menit | IP (`otp_verify|IP`) | `/verify-otp`, `/forgot-password/verify-otp` |
-| `otp_resend` | 3/menit | IP (`otp_resend|IP`) | `/resend-otp`, `/forgot-password/resend-otp` |
 | `forgot_password` | 5/menit | `nik`/`email`/`reset_session_id` + IP | `/forgot-password`, `/reset-password` |
 
 ### 2.2 Header HTTP pada Respons
@@ -109,44 +107,10 @@ RateLimiter::for('login', function (Request $request) {
 
 **Apa yang dilakukan**: 5 percobaan/menit per identitas login (prioritas `identifier` → `email` → `nik`, di-lowercase) + IP.
 
-### 4.3 OTP Limiter (baris 49-58)
+### 4.3 Forgot / Reset Password Limiter (baris 49-59)
 
 ```php
-// 3. OTP Verification Rate Limiter (5 attempts per minute per IP)
-RateLimiter::for('otp', function (Request $request) {
-    $key = 'otp_verify|' . $request->ip();
-    return Limit::perMinute(5)->by($key)->response(function (Request $request, array $headers) {
-        return response()->json([
-            'success' => false,
-            'message' => 'Terlalu banyak percobaan verifikasi kode OTP. Silakan tunggu 1 menit sebelum mencoba kembali.',
-        ], 429, $headers);
-    });
-});
-```
-
-**Apa yang dilakukan**: 5 percobaan verifikasi OTP/menit per IP.
-
-### 4.4 OTP Resend Limiter (baris 60-69)
-
-```php
-// 4. OTP Resend Rate Limiter (3 requests per minute per IP)
-RateLimiter::for('otp_resend', function (Request $request) {
-    $key = 'otp_resend|' . $request->ip();
-    return Limit::perMinute(3)->by($key)->response(function (Request $request, array $headers) {
-        return response()->json([
-            'success' => false,
-            'message' => 'Terlalu banyak permintaan kirim ulang kode OTP. Silakan tunggu 1 menit sebelum mencoba kembali.',
-        ], 429, $headers);
-    });
-});
-```
-
-**Apa yang dilakukan**: 3 permintaan kirim ulang OTP/menit per IP agar email tidak dibombardir.
-
-### 4.5 Forgot / Reset Password Limiter (baris 71-81)
-
-```php
-// 5. Forgot Password / Reset Rate Limiter (5 attempts per minute per NIK/Email + IP)
+// 3. Forgot Password / Reset Rate Limiter (5 attempts per minute per NIK/Email + IP)
 RateLimiter::for('forgot_password', function (Request $request) {
     $identity = trim((string) ($request->input('nik') ?? $request->input('email') ?? $request->input('reset_session_id', '')));
     $key = 'forgot_password|' . Str::transliterate(Str::lower($identity)) . '|' . $request->ip();
@@ -161,9 +125,9 @@ RateLimiter::for('forgot_password', function (Request $request) {
 
 **Apa yang dilakukan**: 5 permintaan/menit per identitas (`nik`/`email`/`reset_session_id`) + IP.
 
-### 4.6 Penerapan pada Rute
+### 4.4 Penerapan pada Rute
 
-**File**: `backend/routes/api.php` — baris 30-60
+**File**: `backend/routes/api.php` — baris 30-42
 
 ```php
 // Login (Protected by throttle:login & Google reCAPTCHA)
@@ -172,34 +136,16 @@ Route::middleware('throttle:login')->group(function () {
     Route::post('/auth/login', [LoginController::class, 'login']);
 });
 
-// OTP Verification & Resend
-Route::middleware('throttle:otp')->group(function () {
-    Route::match(['get', 'post'], '/verify-otp', [LoginController::class, 'verifyOtp']);
-    Route::match(['get', 'post'], '/auth/verify-otp', [LoginController::class, 'verifyOtp']);
-});
-
-Route::middleware('throttle:otp_resend')->group(function () {
-    Route::post('/resend-otp', [LoginController::class, 'resendOtp']);
-    Route::post('/auth/resend-otp', [LoginController::class, 'resendOtp']);
-    Route::post('/forgot-password/resend-otp', [PasswordResetController::class, 'resendOtp']);
-    Route::post('/auth/forgot-password/resend-otp', [PasswordResetController::class, 'resendOtp']);
-});
-
-// Forgot Password & OTP Reset via Email SMTP (Protected by reCAPTCHA & Rate Limiter)
+// Forgot Password & Reset via reCAPTCHA + Rate Limiter
 Route::middleware('throttle:forgot_password')->group(function () {
     Route::post('/forgot-password', [PasswordResetController::class, 'forgotPassword']);
     Route::post('/auth/forgot-password', [PasswordResetController::class, 'forgotPassword']);
     Route::post('/reset-password', [PasswordResetController::class, 'resetPassword']);
     Route::post('/auth/reset-password', [PasswordResetController::class, 'resetPassword']);
 });
-
-Route::middleware('throttle:otp')->group(function () {
-    Route::post('/forgot-password/verify-otp', [PasswordResetController::class, 'verifyOtp']);
-    Route::post('/auth/forgot-password/verify-otp', [PasswordResetController::class, 'verifyOtp']);
-});
 ```
 
-**File**: `backend/routes/api.php` — baris 136-139
+**File**: `backend/routes/api.php` — baris 118 dan 121
 
 ```php
 Route::prefix('v1')->middleware('throttle:api')->group($registerApiRoutes);
@@ -240,9 +186,8 @@ docker compose exec app php artisan test --filter=SecurityFeaturesTest
 | Test | Yang diverifikasi |
 | :--- | :--- |
 | `test_login_is_rate_limited_after_5_attempts` | 5 percobaan gagal (`401`), percobaan ke-6 → `429` + header `Retry-After`. |
-| `test_otp_resend_is_rate_limited_after_3_attempts` | 3 kirim ulang diperbolehkan, permintaan ke-4 → `429`. |
 
-Potongan test login (`backend/tests/Feature/SecurityFeaturesTest.php` baris 340-370):
+Potongan test (`backend/tests/Feature/SecurityFeaturesTest.php`):
 
 ```php
 public function test_login_is_rate_limited_after_5_attempts(): void

@@ -57,7 +57,7 @@ sequenceDiagram
     DB-->>Log: record user (user_password = hash)
     Log->>Log: Hash::check(password, hash)
     alt cocok
-        Log-->>Klien: 200 OK, lanjut OTP
+        Log-->>Klien: 200 OK + JWT
     else tidak cocok
         Log-->>Klien: 401 Unauthorized
     end
@@ -159,11 +159,11 @@ if (!$user || !Hash::check($validated['password'], $user->user_password)) {
 }
 ```
 
-**Apa yang dilakukan**: `Hash::check()` membandingkan plaintext dengan hash. Gagal → `401`. Sukses belum berarti login selesai: OTP masih harus diverifikasi (lihat `03_ONE_TIME_PASSWORD_OTP.md`).
+**Apa yang dilakukan**: `Hash::check()` membandingkan plaintext dengan hash. Gagal → `401`. Sukses → JWT diterbitkan dan response `200` berisi token.
 
 ### 4.5 Ganti Kata Sandi
 
-**File**: `backend/app/Http/Controllers/Api/LoginController.php` — baris 547-558, method `changePassword()`
+**File**: `backend/app/Http/Controllers/Api/LoginController.php` — baris 325-336, method `changePassword()`
 
 ```php
 if (!Hash::check((string) $request->input('current_password'), $user->user_password)) {
@@ -184,14 +184,14 @@ $user->save();
 
 ### 4.6 Reset Kata Sandi
 
-**File**: `backend/app/Http/Controllers/Api/PasswordResetController.php` — baris 314, method `resetPassword()`
+**File**: `backend/app/Http/Controllers/Api/PasswordResetController.php` — baris 178, method `resetPassword()`
 
 ```php
 $user->user_password = Hash::make((string) $request->input('password'));
 $user->save();
 ```
 
-**Apa yang dilakukan**: hanya dieksekusi setelah sesi reset (OTP + token) tervalidasi.
+**Apa yang dilakukan**: hanya dieksekusi setelah sesi reset (token) tervalidasi.
 
 ### 4.7 Proteksi Anti-Kebocoran Model
 
@@ -217,7 +217,7 @@ public function getAuthPassword()
 | Endpoint | Method | Fungsi |
 | :--- | :---: | :--- |
 | `/api/register` | `POST` | Menyimpan hash saat akun pasien dibuat. |
-| `/api/login` | `POST` | Memverifikasi hash sebelum OTP dikirim. |
+| `/api/login` | `POST` | Memverifikasi hash sebelum JWT diterbitkan. |
 | `/api/me/password` | `PUT` | Verifikasi kata sandi lama lalu simpan hash baru. |
 | `/api/reset-password` | `POST` | Menyimpan hash baru setelah reset tervalidasi. |
 | `/api/loket/pendaftaran-walkin` | `POST` | Membuat user pasien dengan kata sandi awal. |
@@ -300,4 +300,4 @@ public function test_registered_user_password_is_hashed_with_bcrypt_and_never_pl
 
 1. Gunakan `<input type="password">` dan jangan pernah menyimpan kata sandi di `localStorage`/`sessionStorage`/cookie.
 2. Wajib HTTPS di produksi agar kata sandi tidak terbaca saat transit.
-3. Yang disimpan klien hanya JWT hasil verifikasi OTP, bukan kata sandi.
+3. Yang disimpan klien hanya JWT hasil login, bukan kata sandi.

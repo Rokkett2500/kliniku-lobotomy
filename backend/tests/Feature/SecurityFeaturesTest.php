@@ -8,7 +8,6 @@ use App\Services\RecaptchaService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Tests\TestCase;
 
@@ -20,8 +19,6 @@ class SecurityFeaturesTest extends TestCase
         // Clear rate limiters and cache before each test
         RateLimiter::clear('3372020912254658|127.0.0.1');
         RateLimiter::clear('api|127.0.0.1');
-        RateLimiter::clear('otp_verify|127.0.0.1');
-        RateLimiter::clear('otp_resend|127.0.0.1');
         Cache::flush();
     }
 
@@ -89,8 +86,6 @@ class SecurityFeaturesTest extends TestCase
 
     public function test_login_succeeds_with_valid_captcha_token(): void
     {
-        Mail::fake();
-
         $response = $this->postJson('/api/v1/login', [
             'nik' => '3372020912254658',
             'password' => 'Pasien123!',
@@ -100,8 +95,9 @@ class SecurityFeaturesTest extends TestCase
         $response->assertStatus(200);
         $response->assertJson([
             'success' => true,
-            'step' => 'otp_verification',
+            'data' => ['status' => 'verified'],
         ]);
+        $this->assertNotEmpty($response->json('data.authorization.token'));
     }
 
     public function test_login_fails_with_invalid_captcha_token(): void
@@ -135,116 +131,6 @@ class SecurityFeaturesTest extends TestCase
 
         $response->assertStatus(422);
         $response->assertJsonValidationErrors(['recaptcha_token']);
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | 3. ONE-TIME PASSWORD (OTP) TESTS (TIME-BOUND & SINGLE-USE)
-    |--------------------------------------------------------------------------
-    */
-
-    public function test_otp_is_single_use_and_cannot_be_reused_after_successful_verification(): void
-    {
-        $sessionId = 'test_single_use_session_' . uniqid();
-        $otpCode = '654321';
-        $user = User::where('user_role', 'pasien')->first();
-
-        // Put active OTP session into cache with 300s TTL
-        Cache::put('email_otp_session_' . $sessionId, [
-            'user_id' => $user->user_id,
-            'user_nik' => $user->user_nik,
-            'email' => $user->user_email,
-            'otp_code' => $otpCode,
-            'expires_at' => now()->addSeconds(300)->timestamp,
-        ], 300);
-
-        // First verification attempt: MUST SUCCEED (200 OK)
-        $firstAttempt = $this->postJson('/api/v1/verify-otp', [
-            'otp_session_id' => $sessionId,
-            'otp_code' => $otpCode,
-        ]);
-        $firstAttempt->assertStatus(200);
-        $firstAttempt->assertJson([
-            'success' => true,
-            'data' => ['status' => 'verified'],
-        ]);
-
-        // Second verification attempt with same OTP & session: MUST FAIL (410 Gone / Expired)
-        $secondAttempt = $this->postJson('/api/v1/verify-otp', [
-            'otp_session_id' => $sessionId,
-            'otp_code' => $otpCode,
-        ]);
-        $secondAttempt->assertStatus(410);
-        $secondAttempt->assertJson([
-            'success' => false,
-            'status' => 'expired',
-        ]);
-    }
-
-    public function test_otp_cannot_be_verified_after_expiration(): void
-    {
-        $sessionId = 'expired_session_' . uniqid();
-        // Do not put in cache or let it expire
-        $response = $this->postJson('/api/v1/verify-otp', [
-            'otp_session_id' => $sessionId,
-            'otp_code' => '123456',
-        ]);
-
-        $response->assertStatus(410);
-        $response->assertJson([
-            'success' => false,
-            'status' => 'expired',
-        ]);
-    }
-
-    public function test_otp_session_is_locked_and_cleared_after_5_failed_attempts(): void
-    {
-        // Disable throttle middleware to specifically test OTP session-level lockout logic
-        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
-
-        $sessionId = 'brute_force_otp_session_' . uniqid();
-        $correctCode = '999111';
-        $user = User::where('user_role', 'pasien')->first();
-
-        Cache::put('email_otp_session_' . $sessionId, [
-            'user_id' => $user->user_id,
-            'user_nik' => $user->user_nik,
-            'email' => $user->user_email,
-            'otp_code' => $correctCode,
-            'expires_at' => now()->addSeconds(300)->timestamp,
-        ], 300);
-
-        // Attempt 1 to 4: returns 422 with remaining attempts
-        for ($i = 1; $i <= 4; $i++) {
-            $res = $this->postJson('/api/v1/verify-otp', [
-                'otp_session_id' => $sessionId,
-                'otp_code' => '000000',
-            ]);
-            $res->assertStatus(422);
-            $res->assertJson([
-                'success' => false,
-                'status' => 'invalid_code',
-                'attempts_left' => 5 - $i,
-            ]);
-        }
-
-        // 5th failed attempt: session is locked and destroyed
-        $fifthAttempt = $this->postJson('/api/v1/verify-otp', [
-            'otp_session_id' => $sessionId,
-            'otp_code' => '000000',
-        ]);
-        $fifthAttempt->assertStatus(422);
-        $fifthAttempt->assertJson([
-            'success' => false,
-            'status' => 'locked',
-        ]);
-
-        // Subsequent attempt with even the CORRECT code now fails because session was destroyed
-        $aftermathAttempt = $this->postJson('/api/v1/verify-otp', [
-            'otp_session_id' => $sessionId,
-            'otp_code' => $correctCode,
-        ]);
-        $aftermathAttempt->assertStatus(410);
     }
 
     /*
@@ -367,43 +253,5 @@ class SecurityFeaturesTest extends TestCase
             'message' => 'Terlalu banyak percobaan login gagal. Demi keamanan, silakan tunggu 1 menit sebelum mencoba kembali.',
         ]);
         $this->assertTrue($throttledResponse->headers->has('Retry-After'));
-    }
-
-    public function test_otp_resend_is_rate_limited_after_3_attempts(): void
-    {
-        $sessionId = 'resend_throttle_session_' . uniqid();
-        RateLimiter::clear('otp_resend|127.0.0.1');
-        RateLimiter::clear('api|127.0.0.1');
-
-        $user = User::where('user_role', 'pasien')->first();
-        Cache::put('email_otp_session_' . $sessionId, [
-            'user_id' => $user->user_id,
-            'user_nik' => $user->user_nik,
-            'email' => $user->user_email,
-            'otp_code' => '112233',
-            'expires_at' => now()->addSeconds(300)->timestamp,
-        ], 300);
-
-        Mail::fake();
-
-        // 3 resend attempts allowed
-        for ($i = 1; $i <= 3; $i++) {
-            $response = $this->postJson('/api/v1/resend-otp', [
-                'otp_session_id' => $sessionId,
-            ]);
-            // If session was replaced, keep testing with the new session or rate limiter key
-            if ($response->status() === 200 && isset($response->json('data')['otp_session_id'])) {
-                $sessionId = $response->json('data')['otp_session_id'];
-            }
-        }
-
-        // 4th request on the same IP must be throttled with HTTP 429
-        $throttledResponse = $this->postJson('/api/v1/resend-otp', [
-            'otp_session_id' => $sessionId,
-        ]);
-
-        // Rate limiter returns 429
-        $this->assertEquals(429, $throttledResponse->status());
-        $throttledResponse->assertJson(['success' => false]);
     }
 }

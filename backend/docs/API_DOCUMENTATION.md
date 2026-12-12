@@ -4,7 +4,7 @@ Dokumentasi resmi antarmuka pemrograman aplikasi (API) untuk sistem backend **KL
 
 Seluruh endpoint dirancang menggunakan arsitektur **RESTful JSON** dan tersedia secara identik baik pada prefix versi **`/api/v1/...`** maupun alias root **`/api/...`**.
 
-Sistem backend ini mengimplementasikan seluruh 9 User Story utama (**US-01 s/d US-09**), standar keamanan berlapis (bcrypt, Google reCAPTCHA v2, Email OTP 6-digit, enkripsi simetris **AES-256-CBC** pada rekam medis sesuai UU PDP No. 27/2022, prepared statements PDO/Eloquent, rate limiting, dan RBAC), serta penggantian seluruh saluran notifikasi WhatsApp menjadi **SMTP Email Resmi** (`lintarkertapati@student.uns.ac.id` via `smtp.gmail.com:587 TLS`).
+Sistem backend ini mengimplementasikan seluruh 9 User Story utama (**US-01 s/d US-09**), standar keamanan berlapis (bcrypt, Google reCAPTCHA v2, JWT Bearer, enkripsi simetris **AES-256-CBC** pada rekam medis sesuai UU PDP No. 27/2022, prepared statements PDO/Eloquent, rate limiting, dan RBAC), serta penggantian seluruh saluran notifikasi WhatsApp menjadi **SMTP Email Resmi** (`lintarkertapati@student.uns.ac.id` via `smtp.gmail.com:587 TLS`).
 
 ---
 
@@ -53,7 +53,7 @@ Authorization: Bearer <JWT_TOKEN>
 ```
 
 ### Konvensi Format Response JSON
-- **Modul Autentikasi & Profil (`/register`, `/check-nik`, `/polis`, `/login`, `/verify-otp`, `/resend-otp`, `/me`, `/me/password`, `/logout`)**:
+- **Modul Autentikasi & Profil (`/register`, `/check-nik`, `/polis`, `/login`, `/forgot-password`, `/reset-password`, `/me`, `/me/password`, `/logout`)**:
   Menggunakan penanda boolean `"success": true | false`.
 - **Modul Operasional Klinik (`/booking`, `/antrean`, `/display`, `/loket`, `/dokter`, `/pasien`, `/admin`)**:
   Menggunakan penanda string `"status": "success" | "error"`.
@@ -69,7 +69,7 @@ Authorization: Bearer <JWT_TOKEN>
 | `403 Forbidden` | Akses Ditolak (RBAC) | Peran pengguna tidak memiliki wewenang atau mencoba akses data milik pengguna lain. |
 | `404 Not Found` | Data Tidak Ditemukan | ID antrean, dokter, jadwal, NIK pasien, atau rekam medis tidak ditemukan. |
 | `409 Conflict` | Konflik Data | NIK sudah terdaftar pada endpoint `/check-nik`. |
-| `410 Gone` | Sesi Kedaluwarsa | Sesi verifikasi OTP email telah melewati batas waktu berlaku 5 menit. |
+| `410 Gone` | Sesi Kedaluwarsa | Sesi reset kata sandi (token) tidak ditemukan atau telah kedaluwarsa. |
 | `422 Unprocessable Entity` | Validasi / Aturan Bisnis Gagal | Input tidak valid, kuota penuh, duplikat antrean, atau status tidak memungkinkan transisi. |
 | `429 Too Many Requests` | Rate Limit Terlampaui | Melebihi batas pemanggilan endpoint per menit (Throttle Middleware). |
 | `500 Server Error` | Kesalahan Internal Server | Gangguan layanan SMTP produksi atau pengecualian server internal. |
@@ -99,11 +99,7 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 | **US-01** | Cek Validitas & Ketersediaan NIK | `GET\|POST` | `/check-nik` | Publik (`throttle:api`) |
 | **US-01** | Master Data Poliklinik | `GET` | `/polis` | Publik (`throttle:api`) |
 | **US-01** | Login Pasien (NIK) & Admin/Dokter (Email) + reCAPTCHA v2 | `POST` | `/login`, `/auth/login` | Publik (`throttle:login`) |
-| **US-01** | Verifikasi Email OTP 6-Digit & Terbit JWT | `GET\|POST` | `/verify-otp`, `/auth/verify-otp` | Publik (`throttle:otp`) |
-| **US-01** | Kirim Ulang Kode OTP Email | `POST` | `/resend-otp`, `/auth/resend-otp` | Publik (`throttle:otp_resend`) |
-| **US-01** | Lupa Kata Sandi (Kirim OTP Reset via Email) | `POST` | `/forgot-password`, `/auth/forgot-password` | Publik (`throttle:forgot_password`) |
-| **US-01** | Kirim Ulang Kode OTP Reset Kata Sandi | `POST` | `/forgot-password/resend-otp`, `/auth/forgot-password/resend-otp` | Publik (`throttle:otp_resend`) |
-| **US-01** | Verifikasi OTP Reset Kata Sandi & Terbit Reset Token | `POST` | `/forgot-password/verify-otp`, `/auth/forgot-password/verify-otp` | Publik (`throttle:otp`) |
+| **US-01** | Lupa Kata Sandi (Terbit Reset Token Langsung) | `POST` | `/forgot-password`, `/auth/forgot-password` | Publik (`throttle:forgot_password`) |
 | **US-01** | Simpan Kata Sandi Baru (Reset Password) | `POST` | `/reset-password`, `/auth/reset-password` | Publik (`throttle:forgot_password`) |
 | **US-01** | Ambil Profil Pengguna Login | `GET` | `/me`, `/auth/me` | `jwt.auth` |
 | **US-01** | Edit Profil Pengguna Login | `PUT` | `/me`, `/auth/me` | `jwt.auth` |
@@ -241,7 +237,7 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 }
 ```
 
-#### 3.1.4 Login Pengguna (Pasien via NIK, Admin/Dokter via Email + reCAPTCHA v2 + Kirim OTP)
+#### 3.1.4 Login Pengguna (Pasien via NIK, Admin/Dokter via Email + reCAPTCHA v2)
 - **Endpoint**: `POST /api/v1/login` *(alias: `/api/login`, `/api/auth/login`)*
 - **Throttle**: Maks. 5 percobaan per menit per kredensial + IP.
 - **Aturan Identitas Login per Peran (Role)**:
@@ -264,8 +260,8 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
   "recaptcha_token": "03AFcWeA..."
 }
 ```
-- **Daftar Akun Bawaan Seeder (Siap Uji SMTP OTP)**:
-  | Peran | Nama | Kredensial Login | Kata Sandi Default | Email Penerima OTP |
+- **Daftar Akun Bawaan Seeder (Kredensial Uji)**:
+  | Peran | Nama | Kredensial Login | Kata Sandi Default | Email Terdaftar |
   | :--- | :--- | :--- | :--- | :--- |
   | `pasien` | Yusuf Hidayat (`USR-PAS-0001`) | NIK `3372020912254658` | `Pasien123!` | `lintarkertapati@student.uns.ac.id` |
   | `dokter` | drg. Siti Nurhaliza (`USR-DOC-002`) | Email `sitinurhaliza4523@gmail.com` | `Dokter123!` | `sitinurhaliza4523@gmail.com` |
@@ -275,15 +271,24 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 ```json
 {
   "success": true,
-  "message": "Kredensial dan reCAPTCHA valid. Kode OTP 6 digit telah dikirimkan ke email l***i@student.uns.ac.id.",
-  "step": "otp_verification",
+  "message": "Login berhasil! Selamat datang di Portal KLINIKU.",
   "data": {
-    "otp_session_id": "otp_6f9a8b1c2d3e4f...",
-    "request_id": "otp_6f9a8b1c2d3e4f...",
-    "channel": "email",
-    "masked_email": "l***i@student.uns.ac.id",
-    "expires_in": 300,
-    "action_guide": "Buka kotak masuk atau folder spam email l***i@student.uns.ac.id, salin 6 digit kode OTP, lalu verifikasi pada endpoint /api/v1/verify-otp."
+    "status": "verified",
+    "user": {
+      "user_id": "USR-PAS-0001",
+      "user_role": "pasien",
+      "user_nama": "Yusuf Hidayat",
+      "user_nik": "3372020912254658",
+      "user_nowa": "081234567890",
+      "user_email": "lintarkertapati@student.uns.ac.id",
+      "user_status": "aktif",
+      "profile": { "norm": "RM-2026-0001", "jeniskelamin": "Laki-laki", "poli": "Poli KIA / Anak" }
+    },
+    "authorization": {
+      "token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9...",
+      "type": "Bearer",
+      "expires_in": 86400
+    }
   }
 }
 ```
@@ -297,61 +302,8 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
   }
 }
 ```
-*(Catatan: pada `APP_ENV=local` atau `testing`, jika port SMTP keluar diblokir firewall, response juga menyertakan `"is_simulation": true` dan `"data.preview_otp"`.)*
 
-#### 3.1.5 Verifikasi Kode OTP 6-Digit & Terbit JWT
-- **Endpoint**: `GET|POST /api/v1/verify-otp` *(alias: `/api/verify-otp`, `/api/auth/verify-otp`)*
-- **Throttle**: Maks. 10 request per menit.
-- **Payload Request**:
-```json
-{
-  "otp_session_id": "otp_6f9a8b1c2d3e4f...",
-  "otp_code": "824195"
-}
-```
-- **Response Berhasil (`200 OK`)**:
-```json
-{
-  "success": true,
-  "message": "Verifikasi OTP email berhasil! Selamat datang di Portal KLINIKU.",
-  "data": {
-    "status": "verified",
-    "user": {
-      "user_id": "USR-PAS-0001",
-      "user_role": "pasien",
-      "user_nama": "Yusuf Hidayat",
-      "user_nik": "3372020912254658",
-      "user_nowa": "081234567890",
-      "user_email": "lintarkertapati@student.uns.ac.id",
-      "user_status": "aktif",
-      "profile": {
-        "norm": "RM-2026-0001",
-        "jeniskelamin": "Laki-laki",
-        "tgllahir": "2025-12-09",
-        "alamat": "Jl. Ir. Sutami No. 36A",
-        "nobpjs": "0001136505587",
-        "goldarah": "O",
-        "alergiobat": null,
-        "poli": "Poli KIA / Anak"
-      }
-    },
-    "authorization": {
-      "token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9...",
-      "type": "Bearer",
-      "expires_in": 86400
-    }
-  }
-}
-```
-- **Response Kedaluwarsa (`410 Gone`)**: `{ "success": false, "status": "expired", "message": "..." }`
-- **Response Terkunci setelah 5x salah (`422`)**: `{ "success": false, "status": "locked", "message": "..." }`
-
-#### 3.1.6 Kirim Ulang Kode OTP ke Email
-- **Endpoint**: `POST /api/v1/resend-otp` *(alias: `/api/resend-otp`)*
-- **Throttle**: Maks. 3 request per menit.
-- **Payload Request**: `{ "otp_session_id": "otp_6f9a8b1c2d3e4f..." }`
-
-#### 3.1.7 Ambil & Edit Profil Pengguna Login (`GET / PUT /api/me`)
+#### 3.1.5 Ambil & Edit Profil Pengguna Login (`GET / PUT /api/me`)
 - **Ambil Profil**: `GET /api/v1/me` *(alias: `/api/me`, `/api/auth/me`)*
 - **Edit Profil**: `PUT /api/v1/me` *(alias: `/api/me`, `/api/auth/me`)*
 - **Akses**: `Bearer Token` (Semua Role)
@@ -405,7 +357,7 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 }
 ```
 
-#### 3.1.8 Ganti Kata Sandi (`PUT /api/me/password`) & Logout (`POST /api/logout`)
+#### 3.1.6 Ganti Kata Sandi (`PUT /api/me/password`) & Logout (`POST /api/logout`)
 - **Ganti Password**: `PUT /api/v1/me/password` *(alias: `/api/me/password`, `/api/auth/me/password`)*
 - **Akses**: `Bearer Token` (Semua Role)
 - **Payload Request**:
@@ -437,10 +389,10 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 
 ---
 
-#### 3.1.9 Lupa Kata Sandi & Reset Password via SMTP Email OTP
-Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Google reCAPTCHA v2**, lalu memverifikasi **6 digit OTP SMTP** sebelum menerbitkan one-time `reset_token` untuk mengganti kata sandi.
+#### 3.1.7 Lupa Kata Sandi & Reset Password
+Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Google reCAPTCHA v2**. Setelah identitas cocok, server langsung menerbitkan one-time `reset_token` (tanpa langkah verifikasi email).
 
-1. **Permintaan OTP Reset Sandi**: `POST /api/v1/forgot-password` *(alias: `/api/forgot-password`, `/api/auth/forgot-password`)*
+1. **Permintaan Reset Sandi**: `POST /api/v1/forgot-password` *(alias: `/api/forgot-password`, `/api/auth/forgot-password`)*
 ```json
 {
   "nik": "3179093398983928",
@@ -452,37 +404,7 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
 ```json
 {
   "success": true,
-  "message": "Kode OTP reset kata sandi telah dikirimkan ke email j***7@gmail.com.",
-  "data": {
-    "reset_session_id": "rst_a1b2c3d4e5f6...",
-    "channel": "email",
-    "masked_email": "j***7@gmail.com",
-    "expires_in": 300
-  }
-}
-```
-- **Catatan Error**: Kombinasi NIK/email tidak cocok atau validasi gagal mengembalikan `422`; akun nonaktif mengembalikan `403`.
-
-2. **Kirim Ulang OTP Reset Sandi**: `POST /api/v1/forgot-password/resend-otp` *(alias: `/api/forgot-password/resend-otp`)*
-```json
-{
-  "reset_session_id": "rst_a1b2c3d4e5f6..."
-}
-```
-- Mengirimkan OTP baru lewat SMTP (`200 OK` dengan `reset_session_id` baru), atau `410 Gone` bila sesi sudah kedaluwarsa.
-
-3. **Verifikasi OTP Reset Sandi**: `POST /api/v1/forgot-password/verify-otp` *(alias: `/api/forgot-password/verify-otp`)*
-```json
-{
-  "reset_session_id": "rst_a1b2c3d4e5f6...",
-  "otp_code": "654321"
-}
-```
-- **Response Berhasil (`200 OK`)**:
-```json
-{
-  "success": true,
-  "message": "Verifikasi OTP berhasil. Silakan buat kata sandi baru Anda.",
+  "message": "Identitas akun terverifikasi. Silakan buat kata sandi baru Anda.",
   "data": {
     "status": "verified",
     "reset_session_id": "rst_a1b2c3d4e5f6...",
@@ -491,9 +413,9 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
   }
 }
 ```
-- OTP bersifat sekali pakai (langsung dihapus setelah valid) dan terkunci setelah 5 kali percobaan salah (`422`), atau `410` jika sesi kedaluwarsa.
+- **Catatan Error**: Kombinasi NIK/email tidak cocok atau validasi gagal mengembalikan `422`; akun nonaktif mengembalikan `403`.
 
-4. **Simpan Kata Sandi Baru**: `POST /api/v1/reset-password` *(alias: `/api/reset-password`)*
+2. **Simpan Kata Sandi Baru**: `POST /api/v1/reset-password` *(alias: `/api/reset-password`)*
 ```json
 {
   "reset_session_id": "rst_a1b2c3d4e5f6...",
@@ -509,6 +431,7 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
   "message": "Kata sandi Anda berhasil direset. Silakan masuk dengan kata sandi baru."
 }
 ```
+- `reset_token` bersifat sekali pakai dan sesi terkunci setelah 5 percobaan token salah (`422`), atau `410` jika sesi kedaluwarsa.
 
 ---
 
@@ -1043,7 +966,7 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
   | `nip` | `string` | `nullable\|max:30\|unique` | Nomor Induk Pegawai dokter |
   | `nik` | `string` | `nullable\|digits:16\|unique` | Opsional; jika kosong sistem generate pengenal unik 16 digit |
   | `nowa` | `string` | `nullable\|min:9\|max:15` | Nomor WhatsApp dokter (default `080000000000`) |
-  | `email` | `string` | `nullable\|email\|unique` | Email dokter untuk fitur login OTP |
+  | `email` | `string` | `nullable\|email\|unique` | Email dokter untuk login |
   | `spesialisasi` | `string` | `nullable\|max:100` | Spesialisasi (default nama poliklinik) |
   | `kuota_harian` | `integer` | `nullable\|min:1\|max:200` | Kuota default harian (default `25`) |
   | `password` | `string` | `nullable\|min:8` | Password awal (default `Dokter123!`) |
@@ -1212,10 +1135,10 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
 
 1. **Password Hashing (`bcrypt`)**: Password di-hash menggunakan bcrypt (12 rounds) dan disembunyikan dari serialisasi model via `$hidden = ['user_password']`.
 2. **Google reCAPTCHA v2**: Memblokir bot dan *credential stuffing* pada endpoint `/login`.
-3. **Email OTP 6-Digit (2FA SMTP)**: Single-use, berlaku 5 menit, terkunci otomatis setelah 5 percobaan gagal. Mengirimkan email via `smtp.gmail.com:587 TLS`.
+3. **JWT Bearer Token (HS256)**: Diterbitkan langsung setelah kredensial valid, berlaku 24 jam, dan diverifikasi middleware `jwt.auth` pada setiap request terproteksi.
 4. **Enkripsi Simetris AES-256 (Mandat UU PDP No. 27/2022)**: Seluruh field klinis sensitif pada tabel `rekam_medis` (`keluhan`, `diagnosa`, `tanda_vital`, `tindakan`, `resep_obat`, `catatan_dokter`) dienkripsi dengan cipher **AES-256-CBC** pada lapisan model Eloquent (`encrypted` cast) menggunakan `APP_KEY`.
 5. **SQL Injection Prevention**: Seluruh query database menggunakan parameterized prepared statements via PDO / Eloquent ORM.
-6. **Rate Limiting**: `/login` (5/menit), `/forgot-password` & `/reset-password` (5/menit), `/verify-otp` & `/forgot-password/verify-otp` (5/menit), `/resend-otp` & `/forgot-password/resend-otp` (3/menit), API umum (60/menit).
+6. **Rate Limiting**: `/login` (5/menit), `/forgot-password` & `/reset-password` (5/menit), API umum (60/menit).
 
 ---
 
@@ -1240,15 +1163,15 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
 docker compose exec app php artisan test
 ```
 
-Seluruh 10 suite pengujian otomatis (**73 test cases, 751 assertions**) terverifikasi **100% PASS**:
+Seluruh 11 suite pengujian otomatis (**65 test cases, 671 assertions**) terverifikasi **100% PASS**:
 - `Tests\Unit\ExampleTest` (1 test)
 - `Tests\Feature\AdminJadwalAndLaporanTest` (6 tests)
-- `Tests\Feature\AuthLoginTest` (19 tests)
-- `Tests\Feature\BookingTest` (6 tests)
+- `Tests\Feature\AuthLoginTest` (16 tests)
+- `Tests\Feature\BookingTest` (7 tests)
 - `Tests\Feature\DokterPoliAndRekamMedisTest` (2 tests — memverifikasi enkripsi AES-256 langsung pada raw DB termasuk `catatan_dokter`)
 - `Tests\Feature\ExampleTest` (1 test)
-- `Tests\Feature\LoketTest` (6 tests)
-- `Tests\Feature\PasswordResetTest` (9 tests — OTP reset sandi via SMTP, lockout 5x gagal, single-use OTP & `reset_token`)
+- `Tests\Feature\LoketTest` (7 tests)
+- `Tests\Feature\PasswordResetTest` (6 tests — single-use `reset_token`, validasi sesi kedaluwarsa)
 - `Tests\Feature\PatientRegistrationTest` (6 tests)
 - `Tests\Feature\QueueTrackerTest` (4 tests)
-- `Tests\Feature\SecurityFeaturesTest` (13 tests)
+- `Tests\Feature\SecurityFeaturesTest` (9 tests)

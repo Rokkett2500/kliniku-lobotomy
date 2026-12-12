@@ -1,6 +1,6 @@
 # KLINIKU Backend: Request Flow, Architecture & Environment Reference
 
-Dokumen ini menjelaskan cara kerja backend KLINIKU dari request masuk sampai response JSON kembali: lapisan kode, alur autentikasi JWT + OTP, alur bisnis utama (booking, walk-in, rekam medis), model data, dan arti setiap variabel di `.env`.
+Dokumen ini menjelaskan cara kerja backend KLINIKU dari request masuk sampai response JSON kembali: lapisan kode, alur autentikasi JWT, alur bisnis utama (booking, walk-in, rekam medis), model data, dan arti setiap variabel di `.env`.
 
 Dokumen terkait:
 
@@ -18,8 +18,8 @@ Dokumen terkait:
 | Framework | Laravel 13 (`laravel/framework ^13.42`) | REST API, Eloquent ORM, validasi, mail, cache. |
 | Database | MySQL 8.4 (Docker lokal) / MySQL–MariaDB (InfinityFree) | Semua state bisnis + `cache`, `sessions`, `jobs`. |
 | Frontend | Vue 3 SPA (`frontend/`) | Memanggil API dengan JWT di header `Authorization: Bearer ...`. |
-| Auth | Custom JWT HS256 (`firebase/php-jwt`) + Email OTP 6 digit | Bukan Sanctum/Passport; tidak memakai session untuk API. |
-| Mail | SMTP Gmail (`smtp.gmail.com:587`, TLS) | OTP login, OTP reset password, e-tiket booking, notifikasi panggilan antrean. |
+| Auth | Custom JWT HS256 (`firebase/php-jwt`) | Bukan Sanctum/Passport; tidak memakai session untuk API. |
+| Mail | SMTP Gmail (`smtp.gmail.com:587`, TLS) | E-tiket booking dan notifikasi panggilan antrean. |
 | Hosting produksi | InfinityFree shared hosting (`/htdocs`) | Satu origin untuk SPA + API, diatur `.htaccess`. |
 
 ---
@@ -40,8 +40,8 @@ backend/
 │   │   └── Requests/              # LoginRequest, RegisterPatientRequest (normalisasi + validasi)
 │   ├── Models/                    # User, Pasien, Dokter, Staf, Poli, Jadwal, Antrean, RekamMedis
 │   ├── Services/                  # JwtService, RecaptchaService, QuotaEngineService
-│   ├── Mail/                      # OtpMail, ResetPasswordOtpMail, BookingConfirmedMail, QueueCalledMail
-│   └── Providers/AppServiceProvider.php  # Definisi rate limiter (api, login, otp, otp_resend, forgot_password)
+│   ├── Mail/                      # BookingConfirmedMail, QueueCalledMail
+│   └── Providers/AppServiceProvider.php  # Definisi rate limiter (api, login, forgot_password)
 ├── config/                        # 10 file konfigurasi; SEMUA env dibaca di sini
 ├── database/
 │   ├── migrations/                # Skema tabel bisnis + tabel framework
@@ -111,8 +111,6 @@ Urutan yang dilalui request (luar → dalam):
 | :--- | :--- | :--- |
 | `throttle:api` | `AppServiceProvider` | 60 request/menit per `user_id` (jika terautentikasi) atau IP. |
 | `throttle:login` | `AppServiceProvider` | 5 percobaan/menit per `loginId|IP` untuk `/login`. |
-| `throttle:otp` | `AppServiceProvider` | 5 percobaan/menit per IP untuk verifikasi OTP. |
-| `throttle:otp_resend` | `AppServiceProvider` | 3 permintaan/menit per IP untuk kirim ulang OTP. |
 | `throttle:forgot_password` | `AppServiceProvider` | 5 permintaan/menit per identitas + IP untuk reset password. |
 | `jwt.auth` | `app/Http/Middleware/JwtAuthenticate.php` | Wajib `Bearer` token; decode JWT, muat user + relasi, cek `user_status === 'aktif'`, ikat user ke request. Gagal → `401` (atau `403` jika non-aktif). |
 | `role:pasien` / `role:dokter` / `role:staf` / `role:staf,dokter` | `app/Http/Middleware/CheckRole.php` | Cek `user_role`; salah peran → `403`. |
@@ -165,19 +163,7 @@ sequenceDiagram
 1. **Verifikasi reCAPTCHA** ke Google (`RecaptchaService::verify`).
 2. **Cek kredensial**: pasien login dengan NIK, dokter/staf dengan email (kombinasi salah → `422`); `Hash::check(password, user_password)` → `401` bila gagal.
 3. **Cek status akun** `user_status === 'aktif'` → `403` bila non-aktif.
-4. **Cek email terdaftar** (untuk OTP) → `422` bila kosong.
-5. **Buat OTP** 6 digit + `otp_session_id` (`otp_` + 32 hex), simpan di cache `email_otp_session_<id>` selama 5 menit (key data: `user_id`, `user_nik`, `email`, `otp_code`, `expires_at`).
-6. **Kirim email OTP** (`OtpMail`) via SMTP.
-   - Di `local`/`testing`, jika SMTP gagal, response tetap sukses dengan `is_simulation: true` dan `preview_otp` agar bisa diuji tanpa email.
-   - Di `production`, kegagalan SMTP → `500`.
-7. Response `200` berisi `otp_session_id`, `masked_email`, `expires_in: 300`.
-
-### 4.2 Login Tahap 2 — Verifikasi OTP → JWT (`POST /api/verify-otp`)
-
-1. Ambil sesi dari cache berdasarkan `otp_session_id` (atau alias `request_id`); tidak ada/kedaluwarsa → `410`.
-2. Bandingkan `otp_code` (atau alias `code`).
-   - Salah → hitung `failed_attempts`; pada percobaan ke-5 sesi dihapus (locked) → `422`.
-3. Sukses → `JwtService::generateToken($user)` dan hapus sesi OTP.
+4. **Terbitkan JWT** (`JwtService::generateToken`) dan kembalikan `data.authorization.token` beserta profil user pada response `200`.
 
 **Payload JWT** (HS256):
 
@@ -196,7 +182,7 @@ sequenceDiagram
 
 TTL default **86400 detik (24 jam)**.
 
-### 4.3 Request Terproteksi
+### 4.2 Request Terproteksi
 
 ```http
 Authorization: Bearer <jwt>
@@ -204,28 +190,28 @@ Authorization: Bearer <jwt>
 
 `JwtAuthenticate` mendekode token (signature + `exp`), memuat `User` beserta relasi profil (`pasien.poli`, `dokter.poli`, `staf`), mengecek status akun, lalu `auth()->setUser($user)` dan `$request->setUserResolver(...)`. Setelah itu `role:*` mengecek peran.
 
-> Catatan RBAC: server hanya melindungi **API**. Halaman SPA (`/dokter`, `/admin`, ...) dirender oleh Vue Router tanpa navigation guard, jadi UI bisa terbuka di incognito, tetapi semua request data ke API tetap `401/403` tanpa JWT yang valid.
+> Catatan RBAC: Vue Router punya guard berbasis `localStorage` (`token`/`role`) di `frontend/src/router/router.js`, tetapi itu hanya UX. Otorisasi sebenarnya ada di server: semua request data ke API tetap `401/403` tanpa JWT yang valid.
 
-### 4.4 Matriks Akses (ringkasan `routes/api.php`)
+### 4.3 Matriks Akses (ringkasan `routes/api.php`)
 
 | Grup rute | Proteksi | Contoh endpoint |
 | :--- | :--- | :--- |
-| Publik | `throttle:api` (+ throttle khusus) | `/register`, `/check-nik`, `/polis`, `/login`, `/verify-otp`, `/resend-otp`, `/forgot-password`, `/reset-password`, `/booking/dokter`, `/booking/cek-kuota`, `/display/tv`, `/antrean/live/{id}` |
+| Publik | `throttle:api` (+ throttle khusus) | `/register`, `/check-nik`, `/polis`, `/login`, `/forgot-password`, `/reset-password`, `/booking/dokter`, `/booking/cek-kuota`, `/display/tv`, `/antrean/live/{id}` |
 | Semua role login | `jwt.auth` | `/me`, `/me/password`, `/logout`, `/booking/{id}/tiket` |
 | Pasien | `jwt.auth` + `role:pasien` | `/booking`, `/booking/{id}/ubah-jadwal`, `/booking/{id}/batal`, `/antrean/saya`, `/pasien/riwayat-medis` |
 | Dokter | `jwt.auth` + `role:dokter` | `/dokter/antrean-hari-ini`, `/dokter/rekam-medis`, `/dokter/antrean/{id}/layani` |
 | Staf + Dokter | `jwt.auth` + `role:staf,dokter` | `/loket/antrean/{id}/layani` |
 | Staf | `jwt.auth` + `role:staf` | `/loket/checkin-qr`, `/loket/pendaftaran-walkin`, `/loket/antrean/*`, `/admin/dokter`, `/admin/jadwal`, `/admin/laporan-kunjungan` |
 
-### 4.5 Logout
+### 4.4 Logout
 
 JWT bersifat stateless: `POST /api/logout` hanya mengembalikan sukses, dan client menghapus token dari `localStorage`. Tidak ada blacklist/revocation server, jadi token tetap valid sampai `exp` bila disalin sebelumnya.
 
-### 4.6 Lupa & Reset Password
+### 4.5 Lupa & Reset Password
 
-`PasswordResetController` memakai pola yang sama: `/forgot-password` (NIK + email + reCAPTCHA) → OTP disimpan di cache + dikirim via `ResetPasswordOtpMail` → `/forgot-password/verify-otp` → `/reset-password` memakai `reset_session_id`. Rate limit: `throttle:forgot_password`, `throttle:otp`, `throttle:otp_resend`.
+`PasswordResetController`: `/forgot-password` (NIK + email + reCAPTCHA) langsung menerbitkan `reset_session_id` + `reset_token` (disimpan sebagai hash SHA-256 di cache, berlaku 10 menit), lalu `/reset-password` memvalidasi token tersebut. Rate limit: `throttle:forgot_password`.
 
-### 4.7 Sisi Frontend (ringkasan)
+### 4.6 Sisi Frontend (ringkasan)
 
 `frontend/src/services/api.js` membuat axios dengan `baseURL = VITE_API_BASE_URL || http://localhost:8080/api` dan menambahkan `Authorization: Bearer <localStorage.token>` bila ada. Kunci `localStorage` yang dipakai: `token`, `role`, `kliniku_active_user`, `kliniku_patient_profile`.
 
@@ -312,7 +298,7 @@ menunggu_checkin ──checkin──> menunggu ──panggil──> dipanggil �
 
 | Tabel | Fungsi di KLINIKU |
 | :--- | :--- |
-| `cache`, `cache_locks` | Sesi OTP login/reset password, counter rate limiter (`CACHE_STORE=database`). |
+| `cache`, `cache_locks` | Sesi reset password, counter rate limiter (`CACHE_STORE=database`). |
 | `sessions` | Session cookie web (`SESSION_DRIVER=database`); API tidak memakainya karena JWT. |
 | `jobs`, `job_batches`, `failed_jobs` | Konfigurasi queue `database`; email saat ini dikirim sinkron, jadi queue belum menjadi jalur utama. |
 | `migrations` | Riwayat migrasi. |
@@ -340,7 +326,7 @@ Cara kerja: `.env` → dibaca oleh `config/*.php` lewat `env()` → tersedia seb
 | Variabel | Contoh | Dibaca oleh | Kegunaan |
 | :--- | :--- | :--- | :--- |
 | `APP_NAME` | `KLINIKU` | `config/app.php` → `app.name` | Nama aplikasi; fallback nama pengirim email, prefix cookie session & cache. |
-| `APP_ENV` | `local` / `production` | `app.env` | Mengubah perilaku: `local`/`testing` mengaktifkan bypass reCAPTCHA token uji, `preview_otp`, dan fallback saat SMTP gagal; `production` menegakkan semuanya secara ketat. |
+| `APP_ENV` | `local` / `production` | `app.env` | Mengubah perilaku: `local`/`testing` mengaktifkan bypass reCAPTCHA token uji dan fallback saat SMTP gagal; `production` menegakkan semuanya secara ketat. |
 | `APP_KEY` | `base64:...` | `app.key` → Encrypter | Kunci AES untuk cast `encrypted` (rekam medis), enkripsi session bila `SESSION_ENCRYPT=true`, signed cookie. **Jangan diubah setelah ada data terenkripsi.** |
 | `APP_DEBUG` | `true`/`false` | `app.debug` | Detail exception. Beberapa controller menyertakan `error` di JSON 500 hanya saat debug true. Produksi wajib `false`. |
 | `APP_URL` | `http://localhost:8080` / `https://domain` | `app.url` | Basis URL untuk `url()`, redirect, dan konteks mail. |
@@ -369,7 +355,7 @@ Cara kerja: `.env` → dibaca oleh `config/*.php` lewat `env()` → tersedia seb
 | `SESSION_LIFETIME` | `120` | `session.lifetime` | Umur session (menit). |
 | `SESSION_ENCRYPT` | `false` | `session.encrypt` | Enkripsi payload session (butuh `APP_KEY`). |
 | `SESSION_PATH` / `SESSION_DOMAIN` | `/` / `null` | `session.path`, `session.domain` | Atribut cookie session. |
-| `CACHE_STORE` | `database` | `config/cache.php` → `cache.default` | **Penting**: dipakai untuk sesi OTP, counter rate limiting, dan lock kuota (`cache` table). `array` dipakai saat test. |
+| `CACHE_STORE` | `database` | `config/cache.php` → `cache.default` | **Penting**: dipakai untuk sesi reset password, counter rate limiting, dan lock kuota (`cache` table). `array` dipakai saat test. |
 | `CACHE_PREFIX` | (kosong) | `cache.prefix` | Prefix key cache (default slug `APP_NAME`). |
 | `QUEUE_CONNECTION` | `database` | `config/queue.php` | Driver queue (`jobs` table). Email saat ini dikirim sinkron (Mailable tidak `ShouldQueue`), jadi tidak wajib worker untuk alur inti. |
 | `BROADCAST_CONNECTION` | `log` | `config/broadcasting` (default) | Tidak dipakai (tidak ada event broadcast). |
@@ -388,7 +374,7 @@ Cara kerja: `.env` → dibaca oleh `config/*.php` lewat `env()` → tersedia seb
 | `MAIL_ENCRYPTION` | `tls` | ...`encryption` | Enkripsi transport (STARTTLS di 587). |
 | `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | `...@student.uns.ac.id` / `KLINIKU` | `mail.from` | Identitas pengirim email. |
 
-Dipakai oleh: `OtpMail`, `ResetPasswordOtpMail`, `BookingConfirmedMail`, `QueueCalledMail`.
+Dipakai oleh: `BookingConfirmedMail`, `QueueCalledMail`.
 
 ### 7.5 reCAPTCHA & JWT
 
@@ -434,7 +420,7 @@ Contoh lengkap ada di [DEPLOYMENT_INFINITYFREE.md](../DEPLOYMENT_INFINITYFREE.md
 
 - `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://<domain>`.
 - `DB_*` mengarah ke database InfinityFree (`sqlXXX.infinityfree.com`).
-- `MAIL_*` tetap SMTP Gmail; bila hosting memblokir port 587, kirim OTP akan gagal (`500`).
+- `MAIL_*` tetap SMTP Gmail untuk e-tiket dan notifikasi antrean; bila port 587 diblokir, email tidak terkirim tetapi login tetap berjalan.
 - `RECAPTCHA_*` dan `JWT_SECRET` wajib disesuaikan/rotasi.
 - `APP_KEY` harus sama dengan data terenkripsi yang di-import, atau data rekam medis lama tidak terbaca.
 
@@ -448,14 +434,13 @@ Contoh lengkap ada di [DEPLOYMENT_INFINITYFREE.md](../DEPLOYMENT_INFINITYFREE.md
 
 1. **Password**: bcrypt (`Hash::make` / `Hash::check`, `BCRYPT_ROUNDS`), kolom `user_password` di-`$hidden`.
 2. **reCAPTCHA**: verifikasi server-side ke Google sebelum login/reset; bypass hanya di `local`/`testing` untuk token uji tertentu.
-3. **OTP email**: 6 digit, expiry 5 menit, maksimal 5 percobaan salah, sesi dihapus setelah sukses.
-4. **JWT**: HS256, TTL 24 jam, diverifikasi signature + `exp` di setiap request terproteksi.
-5. **RBAC**: middleware `role:*` per grup rute (`pasien`, `dokter`, `staf`).
-6. **Rate limiting**: 5 limiter (global API 60/menit; login 5/menit; OTP 5/menit; resend 3/menit; forgot password 5/menit).
-7. **SQL injection**: Eloquent/query builder dengan prepared statements (tidak ada raw input SQL).
-8. **Enkripsi data medis**: cast `encrypted` AES-256 (APP_KEY) untuk kolom rekam medis.
-9. **Proteksi berkas**: `.htaccess` memblokir akses HTTP ke `.env`, `storage/`, `vendor/`, `app/`, dsb.
-10. **Transaksi & locking**: user/RM/antrean/kuota memakai `DB::transaction()` + `lockForUpdate()` untuk mencegah race condition dan oversell kuota.
+3. **JWT**: HS256, TTL 24 jam, diterbitkan setelah kredensial valid dan diverifikasi signature + `exp` di setiap request terproteksi.
+4. **RBAC**: middleware `role:*` per grup rute (`pasien`, `dokter`, `staf`).
+5. **Rate limiting**: 3 limiter (global API 60/menit; login 5/menit; forgot password 5/menit).
+6. **SQL injection**: Eloquent/query builder dengan prepared statements (tidak ada raw input SQL).
+7. **Enkripsi data medis**: cast `encrypted` AES-256 (APP_KEY) untuk kolom rekam medis.
+8. **Proteksi berkas**: `.htaccess` memblokir akses HTTP ke `.env`, `storage/`, `vendor/`, `app/`, dsb.
+9. **Transaksi & locking**: user/RM/antrean/kuota memakai `DB::transaction()` + `lockForUpdate()` untuk mencegah race condition dan oversell kuota.
 
 Catatan: token JWT disimpan di `localStorage` frontend, sehingga rentan bila ada XSS; pertimbangkan cookie `HttpOnly` bila ingin memperketat.
 
@@ -467,7 +452,7 @@ Catatan: token JWT disimpan di `localStorage` frontend, sehingga rentan bila ada
 # Dari backend/ (host) - semua dijalankan di container app
 docker compose exec app php artisan migrate            # migrasi baru
 docker compose exec app php artisan migrate:fresh --seed
-docker compose exec app php artisan test               # 75 test, 726 assertion
+docker compose exec app php artisan test               # 65 test, 671 assertion
 docker compose exec app php artisan route:list         # daftar rute + middleware
 docker compose exec app php artisan tinker             # REPL
 docker compose exec db mysql -ukliniku -psecret kliniku # shell MySQL

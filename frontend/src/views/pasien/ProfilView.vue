@@ -114,7 +114,6 @@ const confirmLogout = async () => {
     localStorage.removeItem('kliniku_active_user')
     localStorage.removeItem('kliniku_patient_profile')
     try {
-      sessionStorage.removeItem('kliniku_otp_session')
       sessionStorage.removeItem('kliniku_show_login_toast')
     } catch (e) {
       // ignore

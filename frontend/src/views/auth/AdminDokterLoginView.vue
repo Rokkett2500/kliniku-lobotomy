@@ -191,31 +191,6 @@ const handleSubmit = async () => {
       return
     }
 
-    // Jika alur login mewajibkan verifikasi OTP email terlebih dahulu
-    const otpSessionId = resData?.otp_session_id || resData?.request_id
-    if (payload.step === 'otp_verification' || otpSessionId) {
-      try {
-        sessionStorage.setItem(
-          'kliniku_otp_session',
-          JSON.stringify({
-            otp_session_id: otpSessionId,
-            masked_email: resData?.masked_email || trimmedEmail,
-            expires_in: resData?.expires_in || 300,
-            preview_otp: resData?.preview_otp || '',
-            login_origin: '/login/admin-dokter',
-          })
-        )
-      } catch (e) {
-        // ignore
-      }
-
-      router.push({
-        path: '/verifikasi-otp',
-        query: resData?.masked_email ? { email: resData.masked_email } : {},
-      })
-      return
-    }
-
     errorMessage.value = payload?.message || 'Respon server tidak dikenali.'
   } catch (err) {
     errorMessage.value = extractApiError(err, 'Login gagal. Periksa kembali email dan kata sandi Anda.')

@@ -11,4 +11,4 @@ Folder ini memuat seluruh dokumentasi teknis, referensi integrasi API pihak keti
    Dokumentasi referensi teknis layanan pihak ketiga FlowKirim Verify API. Mencakup metode pengiriman OTP, spesifikasi `whatsapp_tap` (Tap-to-Verify via WhatsApp deep link), alur polling status verifikasi, dan penanganan QR Code pada perangkat desktop.
 
 3. [BACKEND_FLOW.md](./BACKEND_FLOW.md)  
-   Penjelasan alur kerja backend KLINIKU: lifecycle request (`.htaccess` → Laravel → middleware → controller), autentikasi JWT + OTP email, RBAC, alur bisnis (booking, walk-in, rekam medis terenkripsi), model data, serta referensi lengkap variabel `.env` (nilai, asal config, dan kegunaannya).
+   Penjelasan alur kerja backend KLINIKU: lifecycle request (`.htaccess` → Laravel → middleware → controller), autentikasi JWT, RBAC, alur bisnis (booking, walk-in, rekam medis terenkripsi), model data, serta referensi lengkap variabel `.env` (nilai, asal config, dan kegunaannya).

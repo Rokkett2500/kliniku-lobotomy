@@ -2,12 +2,9 @@
 
 namespace Tests\Feature;
 
-use App\Mail\OtpMail;
 use App\Models\User;
 use App\Services\JwtService;
 use App\Services\RecaptchaService;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class AuthLoginTest extends TestCase
@@ -84,10 +81,8 @@ class AuthLoginTest extends TestCase
         ]);
     }
 
-    public function test_successful_patient_login_sends_email_otp(): void
+    public function test_successful_patient_login_returns_jwt(): void
     {
-        Mail::fake();
-
         $response = $this->postJson('/api/v1/login', [
             'nik' => '3372020912254658', // Yusuf Hidayat (Patient 1)
             'password' => 'Pasien123!',
@@ -97,38 +92,24 @@ class AuthLoginTest extends TestCase
         $response->assertStatus(200);
         $response->assertJson([
             'success' => true,
-            'step' => 'otp_verification',
             'data' => [
-                'channel' => 'email',
+                'status' => 'verified',
+                'authorization' => [
+                    'type' => 'Bearer',
+                    'expires_in' => 86400,
+                ],
             ],
         ]);
 
-        $sessionId = $response->json('data.otp_session_id');
-        $this->assertNotEmpty($sessionId);
-
-        // Verify email was sent
-        Mail::assertSent(OtpMail::class, function ($mail) {
-            return $mail->hasTo('lintarkertapati@student.uns.ac.id') && strlen($mail->otpCode) === 6;
-        });
+        $this->assertNotEmpty($response->json('data.authorization.token'));
     }
 
-    public function test_verify_otp_with_correct_code_issues_jwt_and_profile(): void
+    public function test_successful_login_returns_jwt_and_profile(): void
     {
-        Mail::fake();
-
-        $loginResponse = $this->postJson('/api/v1/login', [
+        $response = $this->postJson('/api/v1/login', [
             'nik' => '3372020912254658',
             'password' => 'Pasien123!',
             'recaptcha_token' => 'test-valid-token',
-        ]);
-        $sessionId = $loginResponse->json('data.otp_session_id');
-        $sessionData = Cache::get('email_otp_session_' . $sessionId);
-        $this->assertNotNull($sessionData);
-        $otpCode = $sessionData['otp_code'];
-
-        $response = $this->postJson('/api/v1/verify-otp', [
-            'otp_session_id' => $sessionId,
-            'otp_code' => $otpCode,
         ]);
 
         $response->assertStatus(200);
@@ -158,69 +139,6 @@ class AuthLoginTest extends TestCase
 
         $token = $response->json('data.authorization.token');
         $this->assertNotEmpty($token);
-    }
-
-    public function test_verify_otp_fails_with_wrong_code(): void
-    {
-        Cache::put('email_otp_session_test-wrong', [
-            'user_id' => 'USR-PAS-0001',
-            'user_nik' => '3372020912254658',
-            'email' => 'lintarkertapati@student.uns.ac.id',
-            'otp_code' => '123456',
-            'expires_at' => now()->addMinutes(5)->timestamp,
-        ], 300);
-
-        $response = $this->postJson('/api/v1/verify-otp', [
-            'otp_session_id' => 'test-wrong',
-            'otp_code' => '999999',
-        ]);
-
-        $response->assertStatus(422);
-        $response->assertJson([
-            'success' => false,
-            'status' => 'invalid_code',
-        ]);
-    }
-
-    public function test_verify_otp_expired_or_invalid_session_returns_410(): void
-    {
-        $response = $this->postJson('/api/v1/verify-otp', [
-            'otp_session_id' => 'non-existent-or-expired-session',
-            'otp_code' => '123456',
-        ]);
-
-        $response->assertStatus(410);
-        $response->assertJson([
-            'success' => false,
-            'status' => 'expired',
-        ]);
-    }
-
-    public function test_resend_otp_creates_new_session_and_sends_email(): void
-    {
-        Mail::fake();
-
-        Cache::put('email_otp_session_old-session', [
-            'user_id' => 'USR-PAS-0001',
-            'user_nik' => '3372020912254658',
-            'email' => 'lintarkertapati@student.uns.ac.id',
-            'otp_code' => '111111',
-            'expires_at' => now()->addMinutes(5)->timestamp,
-        ], 300);
-
-        $response = $this->postJson('/api/v1/resend-otp', [
-            'otp_session_id' => 'old-session',
-        ]);
-
-        $response->assertStatus(200);
-        $response->assertJson([
-            'success' => true,
-        ]);
-        $newSessionId = $response->json('data.otp_session_id');
-        $this->assertNotEmpty($newSessionId);
-        $this->assertNotEquals('old-session', $newSessionId);
-
-        Mail::assertSent(OtpMail::class);
     }
 
     public function test_authenticated_me_endpoint_returns_user_profile(): void
@@ -348,10 +266,8 @@ class AuthLoginTest extends TestCase
         $user->update(['user_password' => $originalHash]);
     }
 
-    public function test_doctor_can_login_with_email_and_sends_otp(): void
+    public function test_doctor_can_login_with_email(): void
     {
-        Mail::fake();
-
         // Dokter Siti Nurhaliza via field 'email'
         $response1 = $this->postJson('/api/v1/login', [
             'email' => 'sitinurhaliza4523@gmail.com',
@@ -360,13 +276,8 @@ class AuthLoginTest extends TestCase
         ]);
 
         $response1->assertStatus(200);
-        $response1->assertJson([
-            'success' => true,
-            'step' => 'otp_verification',
-            'data' => ['channel' => 'email'],
-        ]);
-
-        Mail::assertSent(OtpMail::class, fn ($mail) => $mail->hasTo('sitinurhaliza4523@gmail.com'));
+        $response1->assertJson(['success' => true, 'data' => ['status' => 'verified']]);
+        $this->assertNotEmpty($response1->json('data.authorization.token'));
 
         // Dokter Ratna Kartika via field 'identifier'
         $response2 = $this->postJson('/api/v1/login', [
@@ -376,13 +287,11 @@ class AuthLoginTest extends TestCase
         ]);
 
         $response2->assertStatus(200);
-        Mail::assertSent(OtpMail::class, fn ($mail) => $mail->hasTo('ratnakartika134@gmail.com'));
+        $this->assertNotEmpty($response2->json('data.authorization.token'));
     }
 
-    public function test_admin_can_login_with_email_and_sends_otp(): void
+    public function test_admin_can_login_with_email(): void
     {
-        Mail::fake();
-
         $response = $this->postJson('/api/v1/login', [
             'email' => 'rinawijayanti771@gmail.com',
             'password' => 'Admin123!',
@@ -390,13 +299,8 @@ class AuthLoginTest extends TestCase
         ]);
 
         $response->assertStatus(200);
-        $response->assertJson([
-            'success' => true,
-            'step' => 'otp_verification',
-            'data' => ['channel' => 'email'],
-        ]);
-
-        Mail::assertSent(OtpMail::class, fn ($mail) => $mail->hasTo('rinawijayanti771@gmail.com'));
+        $response->assertJson(['success' => true, 'data' => ['status' => 'verified']]);
+        $this->assertNotEmpty($response->json('data.authorization.token'));
     }
 
     public function test_patient_cannot_login_with_email(): void
