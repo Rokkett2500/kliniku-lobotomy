@@ -163,7 +163,8 @@ sequenceDiagram
 1. **Verifikasi reCAPTCHA** ke Google (`RecaptchaService::verify`).
 2. **Cek kredensial**: pasien login dengan NIK, dokter/staf dengan email (kombinasi salah → `422`); `Hash::check(password, user_password)` → `401` bila gagal.
 3. **Cek status akun** `user_status === 'aktif'` → `403` bila non-aktif.
-4. **Terbitkan JWT** (`JwtService::generateToken`) dan kembalikan `data.authorization.token` beserta profil user pada response `200`.
+4. **Bila `otp_code` dikirim** (6 digit, dipakai aplikasi yang mengirim email sendiri seperti Flutter): OTP disimpan ke tabel `otp` lewat `Otp::issue()` dan response berisi `otp_session_id` + `email` tanpa JWT. Verifikasi lewat `POST /verify-otp` (`OtpController::verify`).
+5. **Bila tidak ada `otp_code`**: terbitkan JWT (`JwtService::generateToken`) dan kembalikan `data.authorization.token` beserta profil user pada response `200`.
 
 **Payload JWT** (HS256):
 
@@ -196,7 +197,7 @@ Authorization: Bearer <jwt>
 
 | Grup rute | Proteksi | Contoh endpoint |
 | :--- | :--- | :--- |
-| Publik | `throttle:api` (+ throttle khusus) | `/register`, `/check-nik`, `/polis`, `/login`, `/forgot-password`, `/reset-password`, `/booking/dokter`, `/booking/cek-kuota`, `/display/tv`, `/antrean/live/{id}` |
+| Publik | `throttle:api` (+ throttle khusus) | `/register`, `/check-nik`, `/polis`, `/recaptcha`, `/login`, `/forgot-password`, `/reset-password`, `/booking/dokter`, `/booking/cek-kuota`, `/display/tv`, `/antrean/live/{id}` |
 | Semua role login | `jwt.auth` | `/me`, `/me/password`, `/logout`, `/booking/{id}/tiket` |
 | Pasien | `jwt.auth` + `role:pasien` | `/booking`, `/booking/{id}/ubah-jadwal`, `/booking/{id}/batal`, `/antrean/saya`, `/pasien/riwayat-medis` |
 | Dokter | `jwt.auth` + `role:dokter` | `/dokter/antrean-hari-ini`, `/dokter/rekam-medis`, `/dokter/antrean/{id}/layani` |
@@ -209,7 +210,7 @@ JWT bersifat stateless: `POST /api/logout` hanya mengembalikan sukses, dan clien
 
 ### 4.5 Lupa & Reset Password
 
-`PasswordResetController`: `/forgot-password` (NIK + email + reCAPTCHA) langsung menerbitkan `reset_session_id` + `reset_token` (disimpan sebagai hash SHA-256 di cache, berlaku 10 menit), lalu `/reset-password` memvalidasi token tersebut. Rate limit: `throttle:forgot_password`.
+`PasswordResetController`: `/forgot-password` (NIK + email + reCAPTCHA) langsung menerbitkan `reset_session_id` + `reset_token` (disimpan sebagai hash SHA-256 di cache, berlaku 10 menit), lalu `/reset-password` memvalidasi token tersebut. Bila `otp_code` dikirim, OTP disimpan di tabel `otp` dan diverifikasi lewat `/verify-otp` (purpose `password_reset`) sebelum `reset_token` diterbitkan. Rate limit: `throttle:forgot_password`.
 
 ### 4.6 Sisi Frontend (ringkasan)
 
@@ -293,6 +294,7 @@ menunggu_checkin ──checkin──> menunggu ──panggil──> dipanggil �
 | `jadwal` | `jadwal_id` | Jadwal per dokter + `jadwal_hari` (1=Senin … 7=Minggu), jam mulai/selesai, `jadwal_kuota`, `jadwal_status` (`aktif|cuti|tutup`), keterangan cuti. |
 | `antrean` | `antrean_id` (bigint) | Tiket antrean: FK ke `pasien`, `dokter`, `poli`, `jadwal`; `antrean_tanggal` (DATE), `antrean_nomor` (`UM-001`), `antrean_angka`, `antrean_jenis` (`online|walkin`), `antrean_status`, `antrean_qr_code` unik, timestamp checkin/panggil/selesai. Unik: (`antrean_poli_id`, `antrean_tanggal`, `antrean_angka`). |
 | `rekam_medis` | `rekam_medis_id` | FK ke antrean, pasien, dokter, poli; kolom teks terenkripsi AES-256. |
+| `otp` | `otp_id` | OTP yang dibuat klien (Flutter) untuk login/reset: `otp_session_id`, `otp_user_id` → `user`, `otp_email`, `otp_code`, `otp_purpose` (`login|password_reset`), `otp_expires_at`, `otp_attempts`, `otp_used_at`. |
 
 ### 6.2 Tabel Framework
 

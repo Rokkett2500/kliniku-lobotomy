@@ -99,7 +99,10 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 | **US-01** | Cek Validitas & Ketersediaan NIK | `GET\|POST` | `/check-nik` | Publik (`throttle:api`) |
 | **US-01** | Master Data Poliklinik | `GET` | `/polis` | Publik (`throttle:api`) |
 | **US-01** | Login Pasien (NIK) & Admin/Dokter (Email) + reCAPTCHA v2 | `POST` | `/login`, `/auth/login` | Publik (`throttle:login`) |
-| **US-01** | Lupa Kata Sandi (Terbit Reset Token Langsung) | `POST` | `/forgot-password`, `/auth/forgot-password` | Publik (`throttle:forgot_password`) |
+| **US-01** | Halaman Widget reCAPTCHA untuk WebView | `GET` | `/recaptcha` | Publik (`throttle:api`) |
+| **US-01** | Verifikasi OTP (kode dibuat klien, disimpan di tabel `otp`) | `POST` | `/verify-otp`, `/auth/verify-otp` | Publik (`throttle:api`) |
+| **US-01** | Kirim Ulang OTP (kode baru dari klien) | `POST` | `/resend-otp`, `/auth/resend-otp` | Publik (`throttle:api`) |
+| **US-01** | Lupa Kata Sandi (Reset Token / Simpan OTP Klien) | `POST` | `/forgot-password`, `/auth/forgot-password` | Publik (`throttle:forgot_password`) |
 | **US-01** | Simpan Kata Sandi Baru (Reset Password) | `POST` | `/reset-password`, `/auth/reset-password` | Publik (`throttle:forgot_password`) |
 | **US-01** | Ambil Profil Pengguna Login | `GET` | `/me`, `/auth/me` | `jwt.auth` |
 | **US-01** | Edit Profil Pengguna Login | `PUT` | `/me`, `/auth/me` | `jwt.auth` |
@@ -260,6 +263,7 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
   "recaptcha_token": "03AFcWeA..."
 }
 ```
+- **Field `otp_code` (opsional)**: bila dikirim (6 digit), backend menyimpan OTP ke tabel `otp` dan mengembalikan `otp_session_id` alih-alih JWT. Dipakai aplikasi yang mengirim email OTP sendiri (mis. Flutter via SMTP).
 - **Daftar Akun Bawaan Seeder (Kredensial Uji)**:
   | Peran | Nama | Kredensial Login | Kata Sandi Default | Email Terdaftar |
   | :--- | :--- | :--- | :--- | :--- |
@@ -289,6 +293,23 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
       "type": "Bearer",
       "expires_in": 86400
     }
+  }
+}
+```
+- **Response Berhasil dengan OTP Klien (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Kredensial dan reCAPTCHA valid. Kode OTP telah disimpan; kirim email OTP ke l****i@student.uns.ac.id lalu verifikasi.",
+  "step": "otp_verification",
+  "data": {
+    "otp_session_id": "otp_86ce8153c5ef9c83f00e381af6423ec6",
+    "request_id": "otp_86ce8153c5ef9c83f00e381af6423ec6",
+    "channel": "email",
+    "email": "lintarkertapati@student.uns.ac.id",
+    "masked_email": "l****i@student.uns.ac.id",
+    "expires_in": 300,
+    "action_guide": "Kirim email berisi kode OTP dari aplikasi, lalu verifikasi pada endpoint /api/v1/verify-otp."
   }
 }
 ```
@@ -390,16 +411,18 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 ---
 
 #### 3.1.7 Lupa Kata Sandi & Reset Password
-Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Google reCAPTCHA v2**. Setelah identitas cocok, server langsung menerbitkan one-time `reset_token` (tanpa langkah verifikasi email).
+Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Google reCAPTCHA v2**. Setelah identitas cocok, server menerbitkan one-time `reset_token` (atau menyimpan OTP bila `otp_code` dikirim).
 
 1. **Permintaan Reset Sandi**: `POST /api/v1/forgot-password` *(alias: `/api/forgot-password`, `/api/auth/forgot-password`)*
 ```json
 {
   "nik": "3179093398983928",
   "email": "jakesim0067@gmail.com",
-  "recaptcha_token": "03AFcWeA..."
+  "recaptcha_token": "03AFcWeA...",
+  "otp_code": "654321"
 }
 ```
+- **Field `otp_code` (opsional)**: bila dikirim, OTP disimpan ke tabel `otp` dan response berisi `otp_session_id` (bukan `reset_token`). Setelah OTP diverifikasi lewat `/verify-otp`, `reset_token` baru diterbitkan.
 - **Response Berhasil (`200 OK`)**:
 ```json
 {
@@ -410,6 +433,20 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
     "reset_session_id": "rst_a1b2c3d4e5f6...",
     "reset_token": "9e4f...",
     "expires_in": 600
+  }
+}
+```
+- **Response Berhasil dengan OTP Klien (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Kode OTP reset kata sandi telah disimpan. Kirim email ke j***7@gmail.com lalu verifikasi.",
+  "data": {
+    "otp_session_id": "otp_86ce8153c5ef9c83f00e381af6423ec6",
+    "channel": "email",
+    "email": "jakesim0067@gmail.com",
+    "masked_email": "j***7@gmail.com",
+    "expires_in": 300
   }
 }
 ```
@@ -432,6 +469,104 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
 }
 ```
 - `reset_token` bersifat sekali pakai dan sesi terkunci setelah 5 percobaan token salah (`422`), atau `410` jika sesi kedaluwarsa.
+
+#### 3.1.8 Verifikasi OTP yang Dibuat Klien (`POST /api/verify-otp`)
+- **Endpoint**: `POST /api/v1/verify-otp` *(alias: `/api/verify-otp`, `/api/auth/verify-otp`)*
+- **Payload Request**:
+```json
+{
+  "otp_session_id": "otp_86ce8153c5ef9c83f00e381af6423ec6",
+  "otp_code": "123456"
+}
+```
+- **Aturan**: OTP dicek terhadap tabel `otp` (bukan cache). Berlaku 5 menit, sekali pakai, maksimal 5 percobaan salah lalu sesi dikunci.
+- **Response `login` (`200 OK`)**: sama dengan response login tanpa OTP (`data.status`, `data.user`, `data.authorization.token`).
+- **Response `password_reset` (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Verifikasi OTP berhasil. Silakan buat kata sandi baru Anda.",
+  "data": {
+    "status": "verified",
+    "reset_session_id": "rst_...",
+    "reset_token": "...",
+    "expires_in": 600
+  }
+}
+```
+- **Response Gagal**: `422` `status: invalid_code` (+ `attempts_left`) atau `locked`; `410` `status: expired`.
+
+#### 3.1.9 Kirim Ulang OTP (`POST /api/resend-otp`)
+- **Endpoint**: `POST /api/v1/resend-otp` *(alias: `/api/resend-otp`, `/api/auth/resend-otp`)*
+- **Payload Request**:
+```json
+{
+  "otp_session_id": "otp_86ce8153c5ef9c83f00e381af6423ec6",
+  "otp_code": "654321"
+}
+```
+- **Aturan**: kode baru dari klien menggantikan kode lama, counter percobaan di-reset, dan kedaluwarsa diperpanjang 5 menit.
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Kode OTP baru tersimpan. Silakan kirim ulang email OTP.",
+  "data": {
+    "otp_session_id": "otp_86ce8153c5ef9c83f00e381af6423ec6",
+    "masked_email": "l****i@student.uns.ac.id",
+    "expires_in": 300
+  }
+}
+```
+- **Response Gagal**: `410` bila sesi tidak ada, sudah dipakai, atau kedaluwarsa.
+
+#### 3.1.10 Halaman reCAPTCHA untuk WebView Flutter (`GET /api/recaptcha`)
+- **Endpoint**: `GET /api/v1/recaptcha` *(alias: `/api/recaptcha`)*
+- **Akses**: Publik
+- **Response**: `text/html` — halaman kosong (background `#FFF7FA`) yang memuat widget Google reCAPTCHA v2 secara eksplisit.
+- **Tujuan**: dipakai `webview_flutter` pada aplikasi Android/Flutter, karena widget reCAPTCHA tidak bisa dirender native di aplikasi hasil kompilasi.
+
+**Kontrak komunikasi WebView → Flutter**:
+
+1. **JavaScript Channel** `KlinikuRecaptcha` (`webview_flutter`: `addJavaScriptChannel('KlinikuRecaptcha', ...)`). Pesan berupa JSON string:
+   - `{ "type": "recaptcha", "token": "<token>" }` saat challenge berhasil diselesaikan.
+   - `{ "type": "expired" }` saat token kedaluwarsa.
+   - `{ "type": "error" }` saat widget gagal dimuat.
+2. **Custom scheme fallback**: halaman juga redirect ke `kliniku://recaptcha?token=<url-encoded-token>`, yang bisa ditangkap `NavigationDelegate` bila JS channel tidak tersedia.
+
+Token yang didapat dikirim ke `POST /api/login` (atau `/api/forgot-password`) sebagai `recaptcha_token`.
+
+**Contoh integrasi Flutter (`webview_flutter`)**:
+
+```dart
+final controller = WebViewController()
+  ..setJavaScriptMode(JavaScriptMode.unrestricted)
+  ..addJavaScriptChannel(
+    'KlinikuRecaptcha',
+    onMessageReceived: (JavaScriptMessage message) {
+      final data = jsonDecode(message.message) as Map<String, dynamic>;
+      if (data['type'] == 'recaptcha') {
+        final token = data['token'] as String;
+        // kirim token ke API login sebagai recaptcha_token
+      }
+    },
+  )
+  ..setNavigationDelegate(
+    NavigationDelegate(
+      onNavigationRequest: (request) {
+        if (request.url.startsWith('kliniku://recaptcha')) {
+          final token = Uri.parse(request.url).queryParameters['token'];
+          // pakai token, lalu hentikan navigasi
+          return NavigationDecision.prevent;
+        }
+        return NavigationDecision.navigate;
+      },
+    ),
+  )
+  ..loadRequest(Uri.parse('${apiBaseUrl}/recaptcha'));
+```
+
+- **Catatan**: domain halaman (host backend) harus didaftarkan di Google reCAPTCHA Admin Console untuk site key yang dipakai, agar widget tidak menampilkan *Invalid domain for site key*.
 
 ---
 

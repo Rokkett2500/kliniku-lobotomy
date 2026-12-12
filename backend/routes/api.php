@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\OtpController;
 use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\PatientMedicalRecordController;
 use App\Http\Controllers\Api\QueueTrackerController;
+use App\Http\Controllers\Api\RecaptchaPageController;
 use App\Http\Controllers\Api\RegisterController;
 use Illuminate\Support\Facades\Route;
 
@@ -27,6 +28,9 @@ $registerApiRoutes = function (): void {
     Route::post('/auth/register', [RegisterController::class, 'register']);
     Route::match(['get', 'post'], '/check-nik', [RegisterController::class, 'checkNik']);
     Route::get('/polis', [RegisterController::class, 'getPoliList']);
+
+    // Halaman widget reCAPTCHA untuk WebView (Flutter/webview_flutter)
+    Route::get('/recaptcha', RecaptchaPageController::class);
 
     // Login (Protected by throttle:login & Google reCAPTCHA)
     Route::middleware('throttle:login')->group(function () {
