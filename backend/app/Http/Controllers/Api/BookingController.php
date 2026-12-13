@@ -11,7 +11,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 
 class BookingController extends Controller
@@ -224,18 +223,9 @@ class BookingController extends Controller
 
             $antrean->load(['dokter.user', 'poli', 'pasien.user', 'jadwal']);
 
-            // 4. Kirim Konfirmasi Email dengan E-Tiket & QR Code (SMTP Email)
-            if (!empty($user->user_email)) {
-                try {
-                    Mail::to($user->user_email)->send(new BookingConfirmedMail($antrean));
-                } catch (\Throwable $mailError) {
-                    Log::error("Gagal mengirim email konfirmasi booking antrean #{$antrean->antrean_id}: " . $mailError->getMessage());
-                }
-            }
-
             return response()->json([
                 'status' => 'success',
-                'message' => 'Pemesanan antrean berhasil! E-tiket telah dibuat dan dikirim ke email Anda.',
+                'message' => 'Pemesanan antrean berhasil! E-tiket telah dibuat.',
                 'data' => [
                     'antrean_id' => $antrean->antrean_id,
                     'antrean_nomor' => $antrean->antrean_nomor,
@@ -257,6 +247,9 @@ class BookingController extends Controller
                         'jam_selesai' => $antrean->jadwal->jadwal_jamselesai ?? null,
                     ],
                     'catatan' => $antrean->antrean_catatan,
+                    'email_notification' => !empty($user->user_email)
+                        ? (new BookingConfirmedMail($antrean))->payload()
+                        : null,
                 ],
             ], 201);
         } catch (\DomainException $domainException) {
@@ -492,14 +485,6 @@ class BookingController extends Controller
 
             $updated->load(['dokter.user', 'poli', 'pasien.user', 'jadwal']);
 
-            if (!empty($user->user_email)) {
-                try {
-                    Mail::to($user->user_email)->send(new BookingConfirmedMail($updated));
-                } catch (\Throwable $mailError) {
-                    Log::error("Gagal mengirim email pembaruan jadwal antrean #{$updated->antrean_id}: " . $mailError->getMessage());
-                }
-            }
-
             return response()->json([
                 'status' => 'success',
                 'message' => 'Jadwal kunjungan berhasil diubah tanpa mengubah kode QR e-tiket Anda.',
@@ -524,6 +509,9 @@ class BookingController extends Controller
                         'jam_selesai' => $updated->jadwal->jadwal_jamselesai ?? null,
                     ],
                     'catatan' => $updated->antrean_catatan,
+                    'email_notification' => !empty($user->user_email)
+                        ? (new BookingConfirmedMail($updated))->payload()
+                        : null,
                 ],
             ], 200);
         } catch (\DomainException $de) {

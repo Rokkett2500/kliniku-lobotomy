@@ -2,14 +2,12 @@
 
 namespace Tests\Feature;
 
-use App\Mail\QueueCalledMail;
 use App\Models\Antrean;
 use App\Models\Dokter;
 use App\Models\Jadwal;
 use App\Models\User;
 use App\Services\JwtService;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class LoketTest extends TestCase
@@ -222,10 +220,8 @@ class LoketTest extends TestCase
         }
     }
 
-    public function test_queue_calling_sends_email_notification_and_tv_tts(): void
+    public function test_queue_calling_updates_status_and_tv_tts(): void
     {
-        Mail::fake();
-
         $stafToken = $this->getStafToken();
         $today = Carbon::today()->toDateString();
 
@@ -255,7 +251,6 @@ class LoketTest extends TestCase
             ],
         ]);
 
-        Mail::assertSent(QueueCalledMail::class);
 
         // 2. Panggil Ulang (Recall)
         $recallResponse = $this->withHeader('Authorization', 'Bearer ' . $stafToken)

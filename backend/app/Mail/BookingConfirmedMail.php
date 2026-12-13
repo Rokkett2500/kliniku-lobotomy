@@ -38,4 +38,17 @@ class BookingConfirmedMail extends Mailable
     {
         return [];
     }
+
+    /**
+     * Payload siap kirim untuk klien yang mengirim email sendiri via SMTP
+     * (mis. aplikasi Flutter). Backend tidak lagi mengirim email ini.
+     */
+    public function payload(): array
+    {
+        return [
+            'to' => $this->antrean->pasien->user->user_email ?? null,
+            'subject' => 'Konfirmasi E-Tiket Janji Temu KLINIKU — ' . $this->antrean->antrean_nomor,
+            'html' => $this->render(),
+        ];
+    }
 }

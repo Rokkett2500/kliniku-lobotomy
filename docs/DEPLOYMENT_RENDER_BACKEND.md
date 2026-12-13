@@ -181,7 +181,7 @@ curl https://<service>.onrender.com/api/polis
 curl https://<service>.onrender.com/api/booking/dokter
 ```
 
-Uji juga alur login (reCAPTCHA) dari frontend atau Postman dan pastikan JWT terbit. Untuk notifikasi email (e-tiket/panggilan antrean), cek tab Logs Render bila pengiriman gagal (kemungkinan SMTP diblokir atau App Password salah).
+Uji juga alur login (reCAPTCHA) dari frontend atau Postman dan pastikan JWT terbit. Email e-tiket dikirim oleh klien (Flutter) dari payload `email_notification`; backend tidak memakai SMTP.
 
 ---
 

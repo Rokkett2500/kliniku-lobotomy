@@ -19,7 +19,7 @@ Dokumen terkait:
 | Database | MySQL 8.4 (Docker lokal) / MySQL–MariaDB (InfinityFree) | Semua state bisnis + `cache`, `sessions`, `jobs`. |
 | Frontend | Vue 3 SPA (`frontend/`) | Memanggil API dengan JWT di header `Authorization: Bearer ...`. |
 | Auth | Custom JWT HS256 (`firebase/php-jwt`) | Bukan Sanctum/Passport; tidak memakai session untuk API. |
-| Mail | SMTP Gmail (`smtp.gmail.com:587`, TLS) | E-tiket booking dan notifikasi panggilan antrean. |
+| Mail | SMTP Gmail (`smtp.gmail.com:587`, TLS) | Tidak dipakai backend; email e-tiket dirender sebagai payload untuk dikirim klien (Flutter). |
 | Hosting produksi | InfinityFree shared hosting (`/htdocs`) | Satu origin untuk SPA + API, diatur `.htaccess`. |
 
 ---
@@ -40,13 +40,13 @@ backend/
 │   │   └── Requests/              # LoginRequest, RegisterPatientRequest (normalisasi + validasi)
 │   ├── Models/                    # User, Pasien, Dokter, Staf, Poli, Jadwal, Antrean, RekamMedis
 │   ├── Services/                  # JwtService, RecaptchaService, QuotaEngineService
-│   ├── Mail/                      # BookingConfirmedMail, QueueCalledMail
+│   ├── Mail/                      # BookingConfirmedMail (render payload email)
 │   └── Providers/AppServiceProvider.php  # Definisi rate limiter (api, login, forgot_password)
 ├── config/                        # 10 file konfigurasi; SEMUA env dibaca di sini
 ├── database/
 │   ├── migrations/                # Skema tabel bisnis + tabel framework
 │   └── seeders/                   # Data awal (poli, user demo, dokter, jadwal, pasien)
-└── resources/views/emails/         # Template Blade untuk 4 jenis email
+└── resources/views/emails/         # Template Blade email e-tiket
 ```
 
 ---
@@ -243,7 +243,7 @@ JWT bersifat stateless: `POST /api/logout` hanya mengembalikan sukses, dan clien
    - `getDoctorQuotaStatus($dokter, $tanggal, true)` → **lock baris `jadwal` + lock rentang `antrean`** (anti-oversell), hitung `booked`, tolak `422` bila kuota penuh.
    - `allocateQueueNumber()` → nomor `UM-001`, `GER-001`, dst. per poli per tanggal dengan `lockForUpdate`.
    - Insert `antrean` status `menunggu_checkin`, generate QR token `KLN-QR-<32 hex>`.
-6. Kirim email e-tiket (`BookingConfirmedMail`); kegagalan email dicatat di log, tidak membatalkan booking.
+6. Response menyertakan `email_notification` (`to`, `subject`, `html`) hasil `BookingConfirmedMail::payload()`; pengiriman email dilakukan klien (Flutter).
 
 `POST /api/booking/cek-kuota` (publik) hanyalah pengecekan awal — keputusan final ada di transaksi booking.
 
@@ -270,7 +270,7 @@ Wajib JWT role `staf`. Dalam satu transaksi: cek kuota (lock yang sama) → buat
 
 ### 5.7 Panggilan Antrean Multi-Channel
 
-`LoketController::panggil()` / `panggilUlang()`: ubah status `dipanggil`, increment `antrean_panggilan_ke`, hasilkan teks TTS untuk TV, kirim `QueueCalledMail` ke email pasien. Alur status:
+`LoketController::panggil()` / `panggilUlang()`: ubah status `dipanggil`, increment `antrean_panggilan_ke`, hasilkan teks TTS untuk TV. Alur status:
 
 ```
 menunggu_checkin ──checkin──> menunggu ──panggil──> dipanggil ──layani──> sedang_diperiksa ──simpan RM──> selesai
@@ -302,7 +302,7 @@ menunggu_checkin ──checkin──> menunggu ──panggil──> dipanggil �
 | :--- | :--- |
 | `cache`, `cache_locks` | Sesi reset password, counter rate limiter (`CACHE_STORE=database`). |
 | `sessions` | Session cookie web (`SESSION_DRIVER=database`); API tidak memakainya karena JWT. |
-| `jobs`, `job_batches`, `failed_jobs` | Konfigurasi queue `database`; email saat ini dikirim sinkron, jadi queue belum menjadi jalur utama. |
+| `jobs`, `job_batches`, `failed_jobs` | Konfigurasi queue `database`; saat ini tidak ada job yang dijalankan (email dikirim klien). |
 | `migrations` | Riwayat migrasi. |
 
 ### 6.3 Relasi Ringkas
@@ -359,7 +359,7 @@ Cara kerja: `.env` → dibaca oleh `config/*.php` lewat `env()` → tersedia seb
 | `SESSION_PATH` / `SESSION_DOMAIN` | `/` / `null` | `session.path`, `session.domain` | Atribut cookie session. |
 | `CACHE_STORE` | `database` | `config/cache.php` → `cache.default` | **Penting**: dipakai untuk sesi reset password, counter rate limiting, dan lock kuota (`cache` table). `array` dipakai saat test. |
 | `CACHE_PREFIX` | (kosong) | `cache.prefix` | Prefix key cache (default slug `APP_NAME`). |
-| `QUEUE_CONNECTION` | `database` | `config/queue.php` | Driver queue (`jobs` table). Email saat ini dikirim sinkron (Mailable tidak `ShouldQueue`), jadi tidak wajib worker untuk alur inti. |
+| `QUEUE_CONNECTION` | `database` | `config/queue.php` | Driver queue (`jobs` table). Tidak ada job yang dijalankan saat ini, jadi worker belum diperlukan. |
 | `BROADCAST_CONNECTION` | `log` | `config/broadcasting` (default) | Tidak dipakai (tidak ada event broadcast). |
 | `FILESYSTEM_DISK` | `local` | `config/filesystems.php` | Disk default `storage/app` (mis. file privat). |
 
@@ -376,7 +376,7 @@ Cara kerja: `.env` → dibaca oleh `config/*.php` lewat `env()` → tersedia seb
 | `MAIL_ENCRYPTION` | `tls` | ...`encryption` | Enkripsi transport (STARTTLS di 587). |
 | `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | `...@student.uns.ac.id` / `KLINIKU` | `mail.from` | Identitas pengirim email. |
 
-Dipakai oleh: `BookingConfirmedMail`, `QueueCalledMail`.
+Tidak ada pengiriman email dari backend saat ini; `BookingConfirmedMail` hanya merender HTML untuk dikirim klien. Variabel ini tersisa sebagai konfigurasi framework.
 
 ### 7.5 reCAPTCHA & JWT
 
@@ -422,7 +422,7 @@ Contoh lengkap ada di [DEPLOYMENT_INFINITYFREE.md](../DEPLOYMENT_INFINITYFREE.md
 
 - `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://<domain>`.
 - `DB_*` mengarah ke database InfinityFree (`sqlXXX.infinityfree.com`).
-- `MAIL_*` tetap SMTP Gmail untuk e-tiket dan notifikasi antrean; bila port 587 diblokir, email tidak terkirim tetapi login tetap berjalan.
+- `MAIL_*` tidak lagi dipakai backend; email e-tiket dikirim klien (Flutter) memakai SMTP-nya sendiri.
 - `RECAPTCHA_*` dan `JWT_SECRET` wajib disesuaikan/rotasi.
 - `APP_KEY` harus sama dengan data terenkripsi yang di-import, atau data rekam medis lama tidak terbaca.
 
@@ -454,7 +454,7 @@ Catatan: token JWT disimpan di `localStorage` frontend, sehingga rentan bila ada
 # Dari backend/ (host) - semua dijalankan di container app
 docker compose exec app php artisan migrate            # migrasi baru
 docker compose exec app php artisan migrate:fresh --seed
-docker compose exec app php artisan test               # 65 test, 671 assertion
+docker compose exec app php artisan test               # 72 test, 726 assertion
 docker compose exec app php artisan route:list         # daftar rute + middleware
 docker compose exec app php artisan tinker             # REPL
 docker compose exec db mysql -ukliniku -psecret kliniku # shell MySQL

@@ -55,7 +55,7 @@ Sebelum memulai proses *build* dan *upload*, periksa 4 hal penting berikut agar 
    - **Dilarang keras meng-upload `frontend/node_modules/` (~96 MB), `.git/`, `tests/`, dan `docs/`**.
 4. **Konektivitas Outbound SMTP (`smtp.gmail.com:587`)**
    - Sebagian server shared hosting gratis InfinityFree memblokir port SMTP keluar (`587`/`465`) untuk mencegah penyalahgunaan spam.
-   - Email dipakai untuk e-tiket booking dan notifikasi antrean. Lakukan *smoke test* kunjungan setelah deploy; jika hosting memblokir port 587, pertimbangkan layanan SMTP HTTP API (Resend/Postmark yang didukung Laravel) atau VPS/PaaS untuk host backend.
+   - Backend tidak lagi mengirim email; e-tiket dikirim oleh aplikasi klien (Flutter) yang punya akses SMTP. Konfigurasi SMTP di server hanya relevan jika nanti ada pengiriman email server-side.
 
 ---
 
@@ -383,4 +383,4 @@ Setelah seluruh berkas dan database siap, uji komponen berikut melalui browser:
 | **401 Unauthorized terus menerus meski Bearer token dikirim** | Apache FastCGI/CGI membuang header `Authorization`. | Pastikan baris `RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]` ada di `.htaccess`. |
 | **500 Server Error tanpa detail / gagal tulis session/view** | Permission `storage/` atau `bootstrap/cache/` bukan writable, atau `APP_KEY` kosong. | Set CHMOD `775` / `777` rekursif pada `storage/` & `bootstrap/cache/`, pastikan `APP_KEY` terisi di `.env`. |
 | **Widget reCAPTCHA menampilkan *Invalid domain for site key*** | Domain `.infinityfreeapp.com` belum di-whitelist. | Tambahkan domain InfinityFree Anda di Google reCAPTCHA Admin Console. |
-| **Email e-tiket / panggilan antrean tidak terkirim** | Firewall outbound port 587/465 pada free hosting InfinityFree memblokir SMTP Gmail. | Pastikan App Password Gmail benar; jika port 587 memang diblokir, gunakan layanan SMTP berbasis HTTPS API atau hosting VPS/PaaS untuk backend. |
+| **Email e-tiket tidak terkirim** | Pengiriman dilakukan klien (Flutter), bukan backend. | Periksa konfigurasi SMTP pada aplikasi klien, bukan pada hosting backend. |

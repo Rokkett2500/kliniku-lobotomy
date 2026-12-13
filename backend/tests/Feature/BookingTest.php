@@ -2,14 +2,12 @@
 
 namespace Tests\Feature;
 
-use App\Mail\BookingConfirmedMail;
 use App\Models\Antrean;
 use App\Models\Dokter;
 use App\Models\Jadwal;
 use App\Models\User;
 use App\Services\JwtService;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class BookingTest extends TestCase
@@ -106,8 +104,6 @@ class BookingTest extends TestCase
 
     public function test_patient_can_create_booking_and_receives_confirmation_email(): void
     {
-        Mail::fake();
-
         $token = $this->getPatientToken('USR-PAS-0001');
         $date = $this->getNextPracticeDate('USR-DOC-001');
 
@@ -144,10 +140,10 @@ class BookingTest extends TestCase
         $this->assertStringStartsWith('UM-', $bookingData['antrean_nomor']);
         $this->assertStringStartsWith('KLN-QR-', $bookingData['antrean_qr_code']);
 
-        // Verify email was dispatched
-        Mail::assertSent(BookingConfirmedMail::class, function ($mail) use ($bookingData) {
-            return $mail->antrean->antrean_id === $bookingData['antrean_id'];
-        });
+        // Email kini dikirim klien (Flutter) dari payload yang disediakan backend
+        $this->assertSame('lintarkertapati@student.uns.ac.id', $bookingData['email_notification']['to']);
+        $this->assertNotEmpty($bookingData['email_notification']['subject']);
+        $this->assertStringContainsString($bookingData['antrean_nomor'], $bookingData['email_notification']['html']);
 
         // Test viewing ticket
         $tiketResponse = $this->withHeader('Authorization', 'Bearer ' . $token)
@@ -178,8 +174,6 @@ class BookingTest extends TestCase
 
     public function test_booking_fails_on_duplicate_patient_booking_same_day(): void
     {
-        Mail::fake();
-
         $token = $this->getPatientToken('USR-PAS-0001');
         $date = $this->getNextPracticeDate('USR-DOC-001');
 
@@ -213,8 +207,6 @@ class BookingTest extends TestCase
 
     public function test_booking_is_rejected_when_doctor_quota_is_exhausted(): void
     {
-        Mail::fake();
-
         $date = $this->getNextPracticeDate('USR-DOC-001');
         $jadwal = Jadwal::where('jadwal_dokter_user_id', 'USR-DOC-001')
             ->where('jadwal_hari', Carbon::parse($date)->dayOfWeekIso)
@@ -261,8 +253,6 @@ class BookingTest extends TestCase
 
     public function test_patient_can_reschedule_booking_without_changing_qr_code(): void
     {
-        Mail::fake();
-
         $token = $this->getPatientToken('USR-PAS-0001');
         $date1 = $this->getNextPracticeDate('USR-DOC-001');
 

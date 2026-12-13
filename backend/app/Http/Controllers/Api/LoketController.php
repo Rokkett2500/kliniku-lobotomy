@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Mail\QueueCalledMail;
 use App\Models\Antrean;
 use App\Models\Dokter;
 use App\Models\Pasien;
@@ -15,7 +14,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 
 class LoketController extends Controller
@@ -282,7 +280,7 @@ class LoketController extends Controller
     }
 
     /**
-     * Memanggil antrean pasien (Multi-Channel Call: TV TTS + SMTP Email) (US-04).
+     * Memanggil antrean pasien (TV TTS + update status) (US-04).
      */
     public function panggil(string $id, Request $request): JsonResponse
     {
@@ -307,16 +305,6 @@ class LoketController extends Controller
         $antrean->antrean_panggilan_ke = ($antrean->antrean_panggilan_ke ?? 0) + 1;
         $antrean->save();
 
-        // Notifikasi Multi-Channel: Kirim Email Panggilan via SMTP (Menggantikan WhatsApp)
-        $emailRecipient = $antrean->pasien->user->user_email ?? null;
-        if (!empty($emailRecipient)) {
-            try {
-                Mail::to($emailRecipient)->send(new QueueCalledMail($antrean));
-            } catch (\Throwable $mailErr) {
-                Log::error("Gagal mengirim email panggilan antrean #{$antrean->antrean_id}: " . $mailErr->getMessage());
-            }
-        }
-
         $ttsText = sprintf(
             'Nomor antrean %s, silakan menuju %s.',
             $antrean->antrean_nomor,
@@ -333,7 +321,6 @@ class LoketController extends Controller
                 'antrean_panggilan_ke' => $antrean->antrean_panggilan_ke,
                 'waktu_panggil' => $antrean->antrean_waktu_panggil->format('H:i:s'),
                 'teks_tts' => $ttsText,
-                'email_terkirim' => !empty($emailRecipient),
             ],
         ], 200);
     }

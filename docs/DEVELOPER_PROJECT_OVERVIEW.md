@@ -14,7 +14,7 @@ Dokumen ini menjelaskan arsitektur teknis, struktur direktori, fungsi setiap fil
    - **Basis Data Relasional**: MySQL 8.4.11 (`mysql:8.4.11` di container `kliniku-db`, port `3306:3306`).
    - **Autentikasi & Otorisasi**: Stateless JWT (`firebase/php-jwt: ^7.2`, HS256, TTL 24 jam) + RBAC Middleware (`pasien`, `dokter`, `staf`).
    - **Keamanan & Proteksi**: Password hashing `bcrypt` (`BCRYPT_ROUNDS=12`), Google reCAPTCHA v2 (`siteverify`), Enkripsi Simetris **AES-256-CBC** pada Rekam Medis (mandat UU PDP No. 27/2022), Rate Limiting (`throttle:*`), dan Prepared Statements via Eloquent ORM/PDO.
-   - **Saluran Notifikasi**: Notifikasi e-Tiket booking dan pemanggilan antrean menggunakan **SMTP Email** (menggantikan WhatsApp).
+   - **Saluran Notifikasi**: Email e-Tiket dirender backend lalu dikirim oleh aplikasi klien (Flutter) via SMTP; backend tidak mengirim email.
 
 2. **`frontend/` — Single Page Application (SPA)**
    - **Framework**: Vue 3 (`^3.5.42`) menggunakan Composition API (`<script setup>`).
@@ -37,7 +37,7 @@ flowchart LR
     RBAC --> REQ["FormRequest Validation\n(LoginRequest / RegisterPatientRequest)"]
     REQ --> CTRL["API Controllers\n(11 Controllers)"]
     CTRL --> SVC["Services\n(JwtService, RecaptchaService, QuotaEngineService)"]
-    CTRL --> MAIL["Mailables + Blade\n(SMTP smtp.gmail.com:587)"]
+    CTRL --> MAIL["Mailables + Blade\n(render payload e-tiket)"]
     CTRL --> MODEL["Eloquent Models\n(AES-256 Encrypted Casts)"]
     MODEL -->|PDO Prepared Statements| MYSQL[("MySQL 8.4\n(Container: kliniku-db)")]
 ```
@@ -174,9 +174,9 @@ erDiagram
 | `RegisterController.php` | **US-01** | `register` (auto-ID `USR-PAS-XXXX`, auto-RM `RM-YYYY-XXXX`, auto-decode gender/tanggal lahir dari NIK `parseNikDetails`), `checkNik`, `getPoliList`. |
 | `LoginController.php` | **US-01** | `login` (reCAPTCHA + wajib NIK untuk pasien / wajib Email untuk dokter & staf + langsung menerbitkan JWT), `me`, `updateProfile` (`PUT /me`), `changePassword` (`PUT /me/password`), `logout`. |
 | `PasswordResetController.php` | **US-01** | `forgotPassword` (validasi 16 digit NIK + Email + reCAPTCHA + terbit `reset_token` SHA-256), `resetPassword` (validasi `reset_token` + update password bcrypt). |
-| `BookingController.php` | **US-03** | `getDokterList`, `cekKuota`, `store` (booking online + cegah duplikasi hari sama + kirim `BookingConfirmedMail`), `getTiket`, `cancel`, `ubahJadwal` (`PUT /booking/{id}/ubah-jadwal` tanpa mengganti kode QR e-tiket). |
+| `BookingController.php` | **US-03** | `getDokterList`, `cekKuota`, `store` (booking online + cegah duplikasi hari sama + sertakan payload `BookingConfirmedMail`), `getTiket`, `cancel`, `ubahJadwal` (`PUT /booking/{id}/ubah-jadwal` tanpa mengganti kode QR e-tiket). |
 | `QueueTrackerController.php` | **US-02** | `antreanSaya` (`?tipe=aktif|riwayat|semua`), `liveTracking` (nomor sedang dilayani, sisa pasien di depan, estimasi tunggu 10 menit/pasien), `poliHariIni`, `tvDisplay` (status per poli, `nama_loket`, `teks_tts`, `panggilan_terbaru`, `daftar_antrean_berikutnya`). |
-| `LoketController.php` | **US-04 & US-08** | `checkInQr` (validasi tanggal hari ini), `pendaftaranWalkin` (pasien lama via `pasien_user_id` atau pasien baru + langsung `menunggu`), `cariPasien` (cari by NIK tepat 16 digit atau keyword `q`), `panggil` & `panggilUlang` (increment `antrean_panggilan_ke` + `QueueCalledMail` via SMTP), `lewati`, `layani` (`staf` dan `dokter` pemilik antrean), `selesai`, `antreanHariIni`. |
+| `LoketController.php` | **US-04 & US-08** | `checkInQr` (validasi tanggal hari ini), `pendaftaranWalkin` (pasien lama via `pasien_user_id` atau pasien baru + langsung `menunggu`), `cariPasien` (cari by NIK tepat 16 digit atau keyword `q`), `panggil` & `panggilUlang` (increment `antrean_panggilan_ke` + teks TTS TV), `lewati`, `layani` (`staf` dan `dokter` pemilik antrean), `selesai`, `antreanHariIni`. |
 | `DokterPoliController.php` | **US-05** | `antreanHariIni` (antrean milik dokter hari ini), `riwayatPasien` (rekam medis pasien terdekripsi AES-256), `simpanPemeriksaan` (simpan EMR terenkripsi termasuk `catatan_dokter` dan otomatis tandai antrean `selesai`). |
 | `PatientMedicalRecordController.php` | **US-07** | `riwayatMedis` & `detailMedis` (hanya untuk pasien pemilik rekaman, dekripsi transparan AES-256). |
 | `AdminDokterController.php` | **US-06** | `index` & `store` (`POST /admin/dokter` untuk membuat akun dokter baru `USR-DOC-XXX` beserta `dokter_nip`, `dokter_sip`, `poli_id` dan resolusi NIK otomatis bila dikosongkan). |
@@ -186,8 +186,7 @@ erDiagram
 #### G. Mailables, Email Views & Tests
 | Path File | Fungsi |
 | :--- | :--- |
-| `app/Mail/BookingConfirmedMail.php` + `resources/views/emails/booking_confirmed.blade.php` | Template e-Tiket janji temu dengan nomor antrean & kode QR check-in. |
-| `app/Mail/QueueCalledMail.php` + `resources/views/emails/queue_called.blade.php` | Template email panggilan giliran pasien (pengganti notifikasi WhatsApp). |
+| `app/Mail/BookingConfirmedMail.php` + `resources/views/emails/booking_confirmed.blade.php` | Template e-Tiket janji temu dengan nomor antrean & kode QR check-in; dirender menjadi payload `email_notification` (dikirim klien). |
 | `tests/Feature/*.php` | 9 suite uji fitur + 1 unit test (73 test cases, 751 assertions): `AuthLoginTest`, `PasswordResetTest`, `PatientRegistrationTest`, `SecurityFeaturesTest`, `BookingTest`, `QueueTrackerTest`, `LoketTest`, `DokterPoliAndRekamMedisTest`, `AdminJadwalAndLaporanTest`. |
 
 ### 4.3 Frontend (`frontend/`)
@@ -217,6 +216,6 @@ erDiagram
    - Reschedule (`PUT /booking/{id}/ubah-jadwal`) memperbarui tanggal/dokter/nomor antrean sambil tetap mempertahankan `antrean_id` dan `antrean_qr_code`.
 3. **Alur Loket -> Dokter -> Rekam Medis AES-256**:
    - Tiket online berstatus `menunggu_checkin` di-scan di loket (`POST /loket/checkin-qr`) pada hari H -> status menjadi `menunggu` (pasien walk-in langsung berstatus `menunggu`).
-   - Petugas memanggil pasien (`POST /loket/antrean/{id}/panggil`) -> status menjadi `dipanggil`, TV menampilkan nomor + memicu suara TTS, dan pasien menerima `QueueCalledMail` via SMTP.
+   - Petugas memanggil pasien (`POST /loket/antrean/{id}/panggil`) -> status menjadi `dipanggil`, TV menampilkan nomor + memicu suara TTS.
    - Petugas atau Dokter memulai layanan (`layani`) -> status `sedang_diperiksa`.
    - Dokter menyimpan pemeriksaan (`POST /dokter/rekam-medis`) -> 6 field medis dienkripsi AES-256-CBC ke tabel `rekam_medis` dan status antrean otomatis berubah menjadi `selesai`.

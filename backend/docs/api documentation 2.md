@@ -4,7 +4,7 @@ Dokumentasi resmi antarmuka pemrograman aplikasi (API) untuk sistem backend **KL
 
 Seluruh endpoint dirancang menggunakan arsitektur **RESTful JSON** dan tersedia secara identik baik pada prefix versi **`/api/v1/...`** maupun alias root **`/api/...`**.
 
-Sistem backend ini mengimplementasikan seluruh 9 User Story utama (**US-01 s/d US-09**), standar keamanan berlapis (bcrypt, Google reCAPTCHA v2, JWT Bearer, enkripsi simetris **AES-256-CBC** pada rekam medis sesuai UU PDP No. 27/2022, prepared statements PDO/Eloquent, rate limiting, dan RBAC), serta penggantian seluruh saluran notifikasi WhatsApp menjadi **SMTP Email Resmi** (`lintarkertapati@student.uns.ac.id` via `smtp.gmail.com:587 TLS`).
+Sistem backend ini mengimplementasikan seluruh 9 User Story utama (**US-01 s/d US-09**), standar keamanan berlapis (bcrypt, Google reCAPTCHA v2, JWT Bearer, enkripsi simetris **AES-256-CBC** pada rekam medis sesuai UU PDP No. 27/2022, prepared statements PDO/Eloquent, rate limiting, dan RBAC), serta notifikasi email e-tiket yang dikirim oleh aplikasi klien (Flutter) melalui SMTP, bukan oleh backend.
 
 ---
 
@@ -676,7 +676,7 @@ final controller = WebViewController()
 ```json
 {
   "status": "success",
-  "message": "Pemesanan antrean berhasil! E-tiket telah dibuat dan dikirim ke email Anda.",
+  "message": "Pemesanan antrean berhasil! E-tiket telah dibuat.",
   "data": {
     "antrean_id": 42,
     "antrean_nomor": "UM-009",
@@ -691,7 +691,12 @@ final controller = WebViewController()
       "spesialisasi": "Penyakit Dalam"
     },
     "jadwal": { "jam_mulai": "08:00:00", "jam_selesai": "12:00:00" },
-    "catatan": "Demam dan batuk berdahak 3 hari"
+    "catatan": "Demam dan batuk berdahak 3 hari",
+    "email_notification": {
+      "to": "pasien@example.com",
+      "subject": "Konfirmasi E-Tiket Janji Temu KLINIKU — UM-009",
+      "html": "<html>...template e-tiket yang dirender backend...</html>"
+    }
   }
 }
 ```
@@ -740,7 +745,7 @@ final controller = WebViewController()
 > **Implementasi**: `backend/routes/api.php` (grup `jwt.auth` + `role:pasien`) → `backend/app/Http/Controllers/Api/BookingController.php::ubahJadwal()` → `backend/app/Services/QuotaEngineService.php::{getDoctorQuotaStatus,allocateQueueNumber}()` → `backend/app/Models/Antrean.php` → `backend/app/Mail/BookingConfirmedMail.php`
 - **Endpoint**: `PUT /api/v1/booking/{id}/ubah-jadwal` *(alias: `/api/booking/{id}/ubah-jadwal`)*
 - **Akses**: `Bearer Token` (`role:pasien`)
-- **Deskripsi**: Mengubah tanggal periksa dan/atau dokter tanpa mengganti `antrean_id` maupun kode QR e-tiket (`antrean_qr_code`). Hanya berlaku selama status tiket masih `menunggu_checkin`. Jika tanggal atau poli berubah, nomor antrean baru diterbitkan secara berurutan pada tanggal tujuan dan salinan e-tiket terbaru dikirimkan ke email pasien. Kuota dokter tujuan juga diperiksa secara atomik (dengan *row lock*) sehingga slot terakhir tidak bisa dipakai dua pasien sekaligus.
+- **Deskripsi**: Mengubah tanggal periksa dan/atau dokter tanpa mengganti `antrean_id` maupun kode QR e-tiket (`antrean_qr_code`). Hanya berlaku selama status tiket masih `menunggu_checkin`. Jika tanggal atau poli berubah, nomor antrean baru diterbitkan secara berurutan pada tanggal tujuan dan payload email e-tiket terbaru disertakan pada response. Kuota dokter tujuan juga diperiksa secara atomik (dengan *row lock*) sehingga slot terakhir tidak bisa dipakai dua pasien sekaligus.
 - **Payload Request**:
 ```json
 {
@@ -768,7 +773,12 @@ final controller = WebViewController()
       "spesialisasi": "Penyakit Dalam"
     },
     "jadwal": { "jam_mulai": "08:00:00", "jam_selesai": "12:00:00" },
-    "catatan": "Kontrol kesehatan rutin"
+    "catatan": "Kontrol kesehatan rutin",
+    "email_notification": {
+      "to": "pasien@example.com",
+      "subject": "Konfirmasi E-Tiket Janji Temu KLINIKU — UM-004",
+      "html": "<html>...template e-tiket yang dirender backend...</html>"
+    }
   }
 }
 ```
@@ -979,12 +989,12 @@ final controller = WebViewController()
 
 #### 3.5.1 Panggil Antrean (`panggil`) & Panggil Ulang (`panggil-ulang`)
 
-> **Implementasi**: `backend/routes/api.php` (grup `jwt.auth` + `role:staf`) → `backend/app/Http/Controllers/Api/LoketController.php::panggil()` / `panggilUlang()` → `backend/app/Models/Antrean.php` → `backend/app/Mail/QueueCalledMail.php` + `backend/resources/views/emails/queue_called.blade.php`
+> **Implementasi**: `backend/routes/api.php` (grup `jwt.auth` + `role:staf`) → `backend/app/Http/Controllers/Api/LoketController.php::panggil()` / `panggilUlang()` → `backend/app/Models/Antrean.php`
 - **Endpoint**:
   - `POST /api/v1/loket/antrean/{id}/panggil`
   - `POST /api/v1/loket/antrean/{id}/panggil-ulang`
 - **Akses**: `Bearer Token` (`role:staf`)
-- **Efek Sistem**: Memperbarui status menjadi `dipanggil`, menambah `antrean_panggilan_ke`, menghasilkan `teks_tts` untuk Display TV, dan mengirim **SMTP Email Notifikasi** (`QueueCalledMail`) ke email pasien.
+- **Efek Sistem**: Memperbarui status menjadi `dipanggil`, menambah `antrean_panggilan_ke`, dan menghasilkan `teks_tts` untuk Display TV.
 - **Response Berhasil (`200 OK`)**:
 ```json
 {
@@ -996,8 +1006,7 @@ final controller = WebViewController()
     "antrean_status": "dipanggil",
     "antrean_panggilan_ke": 1,
     "waktu_panggil": "08:45:10",
-    "teks_tts": "Nomor antrean UM-009, silakan menuju Poli Umum.",
-    "email_terkirim": true
+    "teks_tts": "Nomor antrean UM-009, silakan menuju Poli Umum."
   }
 }
 ```
@@ -1362,7 +1371,7 @@ final controller = WebViewController()
 2. **Pasien — Booking & Reschedule**:
    - `GET /api/booking/dokter` -> `POST /api/booking/cek-kuota` -> `POST /api/booking` (terima QR code & email) -> opsional `PUT /api/booking/{id}/ubah-jadwal` (reschedule tanpa mengubah kode QR e-tiket) atau `POST /api/booking/{id}/batal`.
 3. **Admin Loket — Walk-in Pasien Lama/Baru & Pemanggilan**:
-   - `GET /api/loket/pasien/cari?nik=...` untuk memperoleh `pasien_user_id` -> `POST /api/loket/pendaftaran-walkin` -> `POST /api/loket/antrean/{id}/panggil` (memicu TV TTS + Email pasien) -> `POST /api/loket/antrean/{id}/layani` -> `POST /api/loket/antrean/{id}/selesai`.
+   - `GET /api/loket/pasien/cari?nik=...` untuk memperoleh `pasien_user_id` -> `POST /api/loket/pendaftaran-walkin` -> `POST /api/loket/antrean/{id}/panggil` (memicu TV TTS) -> `POST /api/loket/antrean/{id}/layani` -> `POST /api/loket/antrean/{id}/selesai`.
 4. **Admin — Tambah Dokter & Jadwal Cuti**:
    - `POST /api/admin/dokter` (NIP, nama, poli_id, SIP) -> `POST /api/admin/jadwal` -> `PUT /api/admin/jadwal/{id}` (update kuota, `status: 'cuti'`, `keterangan_cuti`).
 5. **Dokter Poli — Pemeriksaan & Rekam Medis**:

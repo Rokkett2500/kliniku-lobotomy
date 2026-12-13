@@ -110,7 +110,7 @@ Pastikan file CA TiDB sudah ada di `backend/database/certs/tidb-ca.pem` di repo 
    curl https://<nama>.up.railway.app/api/booking/dokter
    ```
 
-4. Uji login (reCAPTCHA) dari frontend atau Postman dan pastikan JWT terbit.
+4. Uji login (reCAPTCHA) dari frontend atau Postman dan pastikan JWT terbit. Email e-tiket dikirim klien dari payload `email_notification`.
 5. Hubungkan frontend: build ulang Vue dengan base URL Railway lalu upload `dist/` ke InfinityFree:
 
    ```bash

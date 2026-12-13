@@ -61,7 +61,7 @@ Folder proyek lokal tampak sangat besar terutama karena folder **`node_modules` 
 | **`bootstrap/`** | File inisialisasi aplikasi (`app.php`, `providers.php`, folder `cache/`). |
 | **`config/`** | Seluruh konfigurasi Laravel (`app.php`, `database.php`, `mail.php`, dll). |
 | **`database/`** | Folder migrasi database. |
-| **`resources/`** | Template Blade email (`views/emails/booking_confirmed.blade.php`, `queue_called.blade.php`). |
+| **`resources/`** | Template Blade email (`views/emails/booking_confirmed.blade.php`). |
 | **`routes/`** | Rute API (`routes/api.php`, `routes/console.php`). |
 | **`storage/`** | Folder penyimpanan sesi, cache, dan log (kosongkan isinya, set permission `775`). |
 | **`vendor/`** | Framework Laravel dan library JWT (**wajib dirampingkan dengan `--no-dev`**). |
